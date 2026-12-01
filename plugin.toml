@@ -1,0 +1,114 @@
+api = 1
+id = "sophon-realtime"
+version = "0.1.0"
+needs = ["drive"]
+
+[name]
+en = "Sophon-Realtime Voice Chat"
+zh-CN = "智子 Sophon-Realtime 全双工语音"
+
+[description]
+en = "Run Sophon-Realtime-4B-Flash on a Colab L4 GPU with automatic Google Drive cache restore (~76s) and local port-forwarded voice chat UI (no external tunnel required)."
+zh-CN = "在 Colab L4 上一键部署 Sophon-Realtime-4B-Flash 全双工语音对话，自动复用 Google 云端硬盘缓存极速恢复，直接通过本机端口转发打开语音网页（免隧道、原生支持麦克风）。"
+
+[provision]
+accelerator = "L4"
+min_vram_mib = 22000
+high_mem = false
+
+[[inputs]]
+id = "cache_dir"
+type = "text"
+required = false
+default = "Sophon-Realtime-Cache"
+[inputs.label]
+en = "Google Drive cache folder"
+zh-CN = "Google 云端硬盘缓存文件夹"
+[inputs.help]
+en = "Folder name under MyDrive storing sophon-4b-env.tar.zst and sophon-4b-weights.tar. Keep default to reuse existing cache."
+zh-CN = "MyDrive 下存放环境与权重缓存的文件夹名，保持默认即可自动复用已建好的 16.4 GB 缓存。"
+
+[[inputs]]
+id = "language"
+type = "select"
+options = ["zh", "en"]
+default = "zh"
+[inputs.label]
+en = "Default conversation language"
+zh-CN = "默认对话语言"
+[inputs.help]
+en = "Default language sent to Sophon duplex session (zh = Chinese, en = English)."
+zh-CN = "语音会话默认语言（zh 为中文，en 为英文）。"
+
+[[inputs]]
+id = "web_port"
+type = "number"
+default = 8443
+min = 1024
+max = 65535
+[inputs.label]
+en = "Voice Web UI port on VM"
+zh-CN = "语音网页端口（VM）"
+[inputs.help]
+en = "Port for the full-duplex voice web page. Do not use 8080."
+zh-CN = "全双工语音对话网页端口，默认 8443（不要填 8080）。"
+
+[[inputs]]
+id = "api_port"
+type = "number"
+default = 8000
+min = 1024
+max = 65535
+[inputs.label]
+en = "Realtime API port on VM"
+zh-CN = "Realtime 后端端口（VM）"
+[inputs.help]
+en = "Port for the Sophon OpenAI-compatible Realtime API. Do not use 8080."
+zh-CN = "Sophon OpenAI 兼容 Realtime API 端口，默认 8000（不要填 8080）。"
+
+[run]
+script = "worker.sh"
+
+[[stages]]
+id = "check"
+[stages.label]
+en = "Check GPU and cache"
+zh-CN = "检查 GPU 与云盘缓存"
+
+[[stages]]
+id = "restore"
+[stages.label]
+en = "Restore environment and weights"
+zh-CN = "恢复运行环境与模型权重"
+
+[[stages]]
+id = "backend"
+[stages.label]
+en = "Start Sophon model server"
+zh-CN = "启动智子模型服务（加载与编译）"
+
+[[stages]]
+id = "web"
+[stages.label]
+en = "Start voice web interface"
+zh-CN = "启动全双工语音网页"
+
+[[endpoints]]
+id = "web"
+port_input = "web_port"
+path = "/"
+health = "/"
+kind = "http"
+[endpoints.label]
+en = "Sophon Voice Web UI"
+zh-CN = "智子全双工语音网页"
+
+[[endpoints]]
+id = "api"
+port_input = "api_port"
+path = "/v1"
+health = "/health"
+kind = "openai"
+[endpoints.label]
+en = "Sophon Realtime API"
+zh-CN = "智子 Realtime API"
