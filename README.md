@@ -17,7 +17,7 @@ A [Colab Playground](https://github.com/scarletkc/colab-playground) plugin that 
    https://github.com/wangdada8208/colab-plugin-sophon-realtime
    ```
 3. Click **Check**, then **Install**.
-4. Open **Sophon-Realtime Voice Chat**, toggle **Connect Google Drive** ON (to reuse your cache), and click **Deploy**.
+4. Open **Sophon-Realtime Voice Chat** and click **Deploy** (defaults to L4 GPU, ports `8443` / `8000`). If `/content/drive/MyDrive/<cache_dir>` is already mounted on the runtime, it automatically restores the fast cache in ~76 seconds; otherwise it installs and downloads `Sophon-Realtime-4B-Flash` automatically.
 5. Once **Ready**, forward the **Sophon Voice Web UI** endpoint (`8443`) and open `http://127.0.0.1:8443`.
 
 ## Ports

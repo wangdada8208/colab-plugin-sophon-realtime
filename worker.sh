@@ -6,6 +6,12 @@ RUN_DIR="${PLUGIN_RUN_DIR:-/tmp/sophon-plugin-run}"
 STATUS_FILE="${PLUGIN_STATUS_FILE:-$RUN_DIR/status.json}"
 HEARTBEAT_FILE="${PLUGIN_HEARTBEAT:-$RUN_DIR/heartbeat}"
 DRIVE_DIR="${PLUGIN_DRIVE_DIR:-}"
+if [ -z "$DRIVE_DIR" ] && [ -d "/content/drive/MyDrive" ]; then
+  DRIVE_DIR="/content/drive/MyDrive"
+fi
+if [ -n "${PLUGIN_HF_TOKEN:-}" ]; then
+  export HF_TOKEN="$PLUGIN_HF_TOKEN"
+fi
 
 CACHE_SUBDIR="${PLUGIN_INPUT_CACHE_DIR:-Sophon-Realtime-Cache}"
 CACHE_SUBDIR="${CACHE_SUBDIR#/}"
