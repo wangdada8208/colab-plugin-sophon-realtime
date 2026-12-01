@@ -37,6 +37,7 @@ mkdir -p "$RUN_DIR"
 HB_PID=""
 WEB_PID=""
 LIVE_STUB_PID=""
+LIVE_LAUNCH_PID=""
 LIVE_ACTIVE=0
 CURRENT_STAGE="check"
 CACHE_MODE="unknown"
@@ -117,6 +118,9 @@ cleanup() {
   fi
   if [ -n "${LIVE_STUB_PID:-}" ] && kill -0 "$LIVE_STUB_PID" 2>/dev/null; then
     kill "$LIVE_STUB_PID" 2>/dev/null || true
+  fi
+  if [ -n "${LIVE_LAUNCH_PID:-}" ] && kill -0 "$LIVE_LAUNCH_PID" 2>/dev/null; then
+    kill "$LIVE_LAUNCH_PID" 2>/dev/null || true
   fi
   if [ -f "$REPO_DIR/live/stop_live.sh" ]; then
     (cd "$REPO_DIR/live" && LIVE_PORT="$LIVE_PORT" bash stop_live.sh >/dev/null 2>&1) || true
@@ -441,214 +445,527 @@ if [ "$ENABLE_LIVE" != "0" ]; then
   fi
   "$FLASH_DIR/.venv/bin/python" -c 'import numpy, websockets, aiohttp, scipy, torch; from transformers import AutoProcessor, AutoModelForMultimodalLM' >/dev/null 2>&1     || fail "sophon_live dependency verification failed."
 
-  write_status "running" "live" "0.18" "Patching Live voice console for chief bridge..."
-  "$FLASH_DIR/.venv/bin/python" - "$REPO_DIR/live/sophon_live/static/index.html" "$CHIEF_BRIDGE_URL" <<'PY'
+  write_status "running" "live" "0.16" "Installing chief voice console and gateway patches..."
+  echo "[live] Writing chief voice console (SOPHON_CHIEF_CONSOLE_V3)..."
+  cat > "$REPO_DIR/live/sophon_live/static/index.html" <<'SOPHON_CHIEF_CONSOLE_HTML'
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>智子 × chief 语音幕僚控制台</title>
+<style>
+:root{
+  --bg:#070b12;--bg2:#0c1320;--panel:rgba(15,23,38,.86);--panel2:rgba(20,31,50,.78);--line:rgba(126,155,190,.22);
+  --fg:#eef6ff;--sub:#8ea2ba;--dim:#5f7088;--acc:#31e6b0;--acc2:#7c6cff;--blue:#4aa3ff;--warn:#ffc857;--bad:#ff6b7a;
+  --me:#1f6feb;--shadow:0 24px 80px rgba(0,0,0,.42);--radius:22px;
+}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;color:var(--fg);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;background:
+radial-gradient(circle at 18% -10%,rgba(49,230,176,.17),transparent 32%),radial-gradient(circle at 82% 4%,rgba(124,108,255,.18),transparent 34%),linear-gradient(145deg,var(--bg),var(--bg2) 62%,#08101c);overflow:hidden}
+button,input,textarea,select{font:inherit}button{cursor:pointer}.hidden{display:none!important}
+.topbar{height:72px;padding:12px 18px;display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--line);background:rgba(6,10,18,.66);backdrop-filter:blur(18px)}
+.brand{display:flex;align-items:center;gap:12px;min-width:260px}.logo{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;font-weight:800;font-size:20px;color:#03261d;background:linear-gradient(135deg,var(--acc),#8affdf);box-shadow:0 0 30px rgba(49,230,176,.28)}
+.brand h1{font-size:18px;margin:0;letter-spacing:.2px}.brand p{margin:1px 0 0;color:var(--sub);font-size:12px}.top-actions{margin-left:auto;display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:flex-end}
+.pill{height:34px;display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:999px;padding:0 12px;background:rgba(14,22,36,.72);color:var(--sub);white-space:nowrap}.pill.good{color:var(--acc);border-color:rgba(49,230,176,.45);background:rgba(49,230,176,.08)}.pill.bad{color:var(--bad);border-color:rgba(255,107,122,.42)}.pill.warn{color:var(--warn);border-color:rgba(255,200,87,.4)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim);box-shadow:0 0 0 3px rgba(95,112,136,.12)}.good .dot{background:var(--acc);box-shadow:0 0 12px rgba(49,230,176,.8)}.bad .dot{background:var(--bad)}.warn .dot{background:var(--warn)}
+.voice-wrap{display:inline-flex;align-items:center;gap:7px;color:var(--sub);font-size:12px}.voice-wrap select{height:34px;border-radius:999px;border:1px solid var(--line);background:#0c1422;color:var(--fg);padding:0 10px;outline:none}
+.ghost-btn{height:34px;border:1px solid var(--line);border-radius:999px;background:rgba(14,22,36,.72);color:var(--fg);padding:0 12px}.ghost-btn:hover{border-color:rgba(142,162,186,.58);background:rgba(28,40,62,.8)}
+.layout{height:calc(100vh - 72px);display:grid;grid-template-columns:minmax(380px,44%) 1fr;gap:16px;padding:16px;position:relative}.panel{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);box-shadow:var(--shadow);backdrop-filter:blur(18px);min-height:0}
+.hero{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:26px;overflow:auto;text-align:center;position:relative}.hero:before{content:"";position:absolute;inset:16px;border-radius:26px;border:1px solid rgba(49,230,176,.07);pointer-events:none}.state{font-size:26px;font-weight:750;letter-spacing:.4px;margin-bottom:18px}.state small{display:block;font-size:13px;font-weight:500;color:var(--sub);margin-top:5px;letter-spacing:0}
+.call-button{width:188px;height:188px;border-radius:50%;border:0;color:#041e17;font-size:20px;font-weight:800;line-height:1.35;background:radial-gradient(circle at 35% 25%,#b6ffe9,var(--acc) 52%,#0aa97a);box-shadow:0 0 0 12px rgba(49,230,176,.08),0 0 55px rgba(49,230,176,.34),inset 0 -10px 24px rgba(0,0,0,.18);transition:transform .16s ease,box-shadow .16s ease}.call-button:hover{transform:translateY(-2px) scale(1.015)}.call-button.stop{background:radial-gradient(circle at 35% 25%,#ffd0d6,var(--bad) 55%,#c92f43);color:#fff;box-shadow:0 0 0 12px rgba(255,107,122,.08),0 0 55px rgba(255,107,122,.3),inset 0 -10px 24px rgba(0,0,0,.2)}
+.meter-wrap{width:min(520px,92%);margin:24px auto 8px}.meter-label{display:flex;justify-content:space-between;color:var(--sub);font-size:12px;margin-bottom:7px}.meter{height:12px;border-radius:999px;border:1px solid var(--line);background:rgba(5,9,16,.68);overflow:hidden}.meter i{display:block;height:100%;width:0%;border-radius:inherit;background:linear-gradient(90deg,var(--acc),#84ffdc,var(--acc2));transition:width .08s linear}
+.hero-note{color:var(--sub);font-size:13px;max-width:580px;margin:6px auto 20px}.quick-title{margin:4px 0 10px;color:var(--sub);font-size:13px}.quick-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;width:min(680px,96%)}.chip{border:1px solid rgba(74,163,255,.3);border-radius:15px;background:linear-gradient(180deg,rgba(74,163,255,.13),rgba(124,108,255,.08));color:var(--fg);padding:12px 10px;min-height:52px}.chip:hover{border-color:rgba(49,230,176,.55);background:linear-gradient(180deg,rgba(49,230,176,.15),rgba(74,163,255,.1))}.chip small{display:block;color:var(--sub);font-size:11px;margin-top:2px}
+.text-command{display:flex;gap:9px;width:min(680px,96%);margin-top:12px}.text-command input{flex:1;height:46px;border-radius:15px;border:1px solid var(--line);background:rgba(5,9,16,.7);color:var(--fg);padding:0 14px;outline:none}.text-command input:focus{border-color:rgba(49,230,176,.55)}.text-command button{height:46px;border:0;border-radius:15px;padding:0 16px;background:var(--acc);color:#03251c;font-weight:750}
+.timeline{display:flex;flex-direction:column;overflow:hidden}.timeline-head{height:56px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line)}.timeline-head h2{font-size:16px;margin:0}.timeline-head span{color:var(--sub);font-size:12px}.timeline-head button{margin-left:auto}.chat{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:12px}.empty{margin:auto;color:var(--dim);text-align:center}.msg{display:grid;grid-template-columns:34px 1fr;gap:10px;max-width:92%}.msg .avatar{width:34px;height:34px;border-radius:12px;display:grid;place-items:center;font-weight:800;background:#1b2638;color:var(--sub)}.msg .body{border:1px solid var(--line);border-radius:16px;padding:10px 12px;background:rgba(17,26,42,.78);white-space:pre-wrap;word-break:break-word}.msg .meta{font-size:11px;color:var(--sub);margin-bottom:5px;display:flex;gap:8px;align-items:center}.msg.user{align-self:flex-end;grid-template-columns:1fr 34px}.msg.user .avatar{grid-column:2;background:var(--me);color:white}.msg.user .body{grid-column:1;grid-row:1;background:rgba(31,111,235,.23);border-color:rgba(74,163,255,.35)}.msg.assistant .avatar{background:rgba(124,108,255,.2);color:#c8c0ff}.msg.chief{align-self:center;width:min(760px,96%);max-width:96%}.msg.chief .avatar{background:rgba(49,230,176,.16);color:var(--acc)}.msg.chief .body{border-color:rgba(49,230,176,.34);background:linear-gradient(180deg,rgba(49,230,176,.1),rgba(18,28,45,.78))}.tier-tag{display:inline-flex;align-items:center;border-radius:999px;padding:1px 7px;background:rgba(49,230,176,.12);color:var(--acc);font-weight:700}.pending{color:var(--warn)}.errtext{color:var(--bad)}
+.drawer{position:absolute;top:16px;right:16px;width:min(430px,calc(100vw - 32px));max-height:calc(100vh - 104px);overflow:auto;padding:16px;z-index:5;background:rgba(12,19,32,.96)}.drawer h2{font-size:16px;margin:0 0 12px}.drawer label{display:block;color:var(--sub);font-size:12px;margin:12px 0 5px}.drawer input[type=text],.drawer input[type=password],.drawer textarea,.drawer select{width:100%;border:1px solid var(--line);border-radius:12px;background:#08101c;color:var(--fg);padding:9px 10px;outline:none}.drawer textarea{min-height:130px;resize:vertical}.drawer .row{display:flex;gap:8px;align-items:center;margin-top:10px}.drawer .row button{border:1px solid var(--line);border-radius:12px;background:#182338;color:var(--fg);padding:8px 11px}.switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;color:var(--fg)}.switch-row small{display:block;color:var(--sub);margin-top:2px}.switch{position:relative;width:46px;height:26px;flex:none}.switch input{opacity:0;width:0;height:0}.slider{position:absolute;inset:0;border-radius:999px;background:#263248;transition:.16s}.slider:before{content:"";position:absolute;width:20px;height:20px;border-radius:50%;left:3px;top:3px;background:#93a4bb;transition:.16s}.switch input:checked+.slider{background:rgba(49,230,176,.45)}.switch input:checked+.slider:before{transform:translateX(20px);background:var(--acc)}
+#logPanel{width:min(560px,calc(100vw - 32px))}.log-count{color:var(--sub);font-size:12px;margin-bottom:8px}.log{height:55vh;overflow:auto;white-space:pre-wrap;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--sub);background:#070c14;border:1px solid var(--line);border-radius:12px;padding:10px}.log .in{color:#7ee2b8}.log .out{color:#9fb7ff}.log .err{color:var(--bad)}
+@media(max-width:980px){body{overflow:auto}.topbar{height:auto;align-items:flex-start}.brand{min-width:0}.layout{height:auto;grid-template-columns:1fr}.timeline{min-height:54vh}.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.call-button{width:158px;height:158px;font-size:18px}.top-actions{margin-left:0}.topbar{flex-direction:column}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><div class="logo">智</div><div><h1>chief 语音幕僚控制台</h1><p>Sophon Live · 全双工语音 · 后端直连</p></div></div>
+  <div class="top-actions">
+    <span id="connPill" class="pill"><span class="dot"></span><span id="connText">未连接</span></span>
+    <span id="chiefPill" class="pill"><span class="dot"></span><span id="chiefText">chief 未配置</span></span>
+    <label class="voice-wrap">音色
+      <select id="voice">
+        <option value="chelsie" selected>chelsie</option>
+        <option value="chelsie_zh">chelsie_zh</option>
+        <option value="brand_zh">brand_zh</option>
+        <option value="ryan_en">ryan_en</option>
+      </select>
+    </label>
+    <button id="settingsToggle" class="ghost-btn" type="button">设置</button>
+    <button id="logToggle" class="ghost-btn" type="button">协议日志</button>
+  </div>
+</header>
+<main class="layout">
+  <section class="panel hero">
+    <div id="mainState" class="state">待机<small>点下面的大按钮，直接开口说话</small></div>
+    <button id="go" class="call-button" type="button">开始与<br>chief 通话</button>
+    <div class="meter-wrap"><div class="meter-label"><span>麦克风电平</span><span id="audioHint">16 kHz 全双工</span></div><div class="meter"><i id="mic"></i></div></div>
+    <p class="hero-note">建议戴耳机。通话中可以直接问「磁盘还剩多少」「其他 bot 进度」「待办事项」；没开麦时也能用下面快捷指令单独查询。</p>
+    <div class="quick-title">一键快捷指令</div>
+    <div class="quick-grid">
+      <button class="chip" type="button" data-task="全盘体检">全盘体检<small>整体状态总览</small></button>
+      <button class="chip" type="button" data-task="磁盘与服务">磁盘与服务<small>存储、Orca、UU</small></button>
+      <button class="chip" type="button" data-task="所有 Bot 进度">所有 Bot 进度<small>项目与工作区</small></button>
+      <button class="chip" type="button" data-task="待办 Items">待办 Items<small>需要你决定的事</small></button>
+    </div>
+    <form id="textForm" class="text-command">
+      <input id="textCmd" type="text" autocomplete="off" placeholder="直接打字发给 chief，例如：我现在最需要关注哪一件事？">
+      <button type="submit">发给 chief</button>
+    </form>
+  </section>
+  <section class="panel timeline">
+    <div class="timeline-head"><h2>对话时间线</h2><span>我 / 智子 / chief 后台</span><button id="clearChat" class="ghost-btn" type="button">清空</button></div>
+    <div id="chat" class="chat"><div class="empty">还没有对话。点「开始与 chief 通话」，或先点一颗快捷指令。</div></div>
+  </section>
+  <aside id="settingsPanel" class="panel drawer hidden">
+    <h2>连接与人设设置</h2>
+    <label>chief 桥接地址</label><input id="chiefurl" type="text" autocomplete="off" placeholder="http://网内地址:8785">
+    <label>访问令牌（只保存在此浏览器）</label><input id="chieftoken" type="password" autocomplete="off" placeholder="粘贴令牌">
+    <div class="row"><button id="chieftest" type="button">测试连接</button><button id="clearCfg" type="button">清除本地配置</button></div>
+    <div class="switch-row"><div>智能自动委派<small>专治 4B 漏触发；默认开启</small></div><label class="switch"><input id="autoDeleg" type="checkbox" checked><span class="slider"></span></label></div>
+    <label>智子前台人设</label><textarea id="ins">你是 chief 的语音前台智子。说话简短、自然、利落，像得力幕僚。主人要求查机器状态、磁盘、服务、项目或 Bot 进度、GitHub、Linear、Slack，或要求执行后台任务时，先用一句很短的口语回应，例如“好嘞，我查一下”，然后立刻调用 delegate。委派结果回来后，只根据真实结果自然转述，不要编造，不要逐字念长路径或网址。日常闲聊直接一两句回答。</textarea>
+    <p class="hero-note" style="text-align:left;margin:12px 0 0">零摩擦链接格式：在网址后面加 #bridge=桥接地址&token=令牌。页面会立刻记住并清空地址栏令牌。</p>
+  </aside>
+  <aside id="logPanel" class="panel drawer hidden">
+    <h2>协议日志</h2><div id="cnt" class="log-count"></div><div id="log" class="log"></div>
+  </aside>
+</main>
+<script>
+/* SOPHON_CHIEF_CONSOLE_V3 */
+const PLUGIN_DEFAULT_BRIDGE_URL = __CHIEF_BRIDGE_URL_JSON__;
+const $ = s => document.querySelector(s);
+const WSURL = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + location.pathname.replace(/[^/]*$/, "") + "v1/live/sessions";
+let ws = null, ctx = null, stream = null, node = null, src = null, playT = 0, running = false;
+let curUser = null, curAsst = null, lastUserVoice = 0, lastAssistantAudioAt = 0, waitingReply = false, lats = [];
+let counts = {}, sophonSessionId = "";
+let inputBuf = "", inputSettleTimer = null, nativeGraceTimer = null, chiefInflight = 0;
+let handledDelegations = new Set(), nativeTasks = new Map(), autoCooldown = new Map(), transcriptLog = [];
+const AUTO_KEY = "sophon.autoDelegation";
+function lsGet(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function lsDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
+function esc(s) { return String(s || "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function normTask(s) { return String(s || "").toLowerCase().replace(/[\s，。！？,.!?、：:；;「」『』“”"']/g, "").slice(0, 180); }
+function sameTask(a, b) { const x = normTask(a), y = normTask(b); return !!x && !!y && (x === y || (x.length > 10 && y.includes(x)) || (y.length > 10 && x.includes(y))); }
+function chiefEndpoint() { return (($("#chiefurl") && $("#chiefurl").value) || "").trim().replace(/\/+$/, ""); }
+function chiefToken() { return (($("#chieftoken") && $("#chieftoken").value) || "").trim(); }
+function setPill(el, text, cls) { el.className = "pill" + (cls ? " " + cls : ""); el.querySelector("span:last-child").textContent = text; }
+function setConn(text, cls) { setPill($("#connPill"), text, cls); }
+function setChief(text, cls) { setPill($("#chiefPill"), text, cls); }
+function setMainState(text, hint) { $("#mainState").innerHTML = esc(text) + "<small>" + esc(hint || "") + "</small>"; }
+function updateState() {
+  if (chiefInflight > 0) { setMainState("chief 后台查询中", "真实命令或 chief 大脑正在处理"); return; }
+  if (!running) { setMainState("待机", "点下面的大按钮，直接开口说话"); return; }
+  if (performance.now() - lastUserVoice < 900) { setMainState("聆听中", "正在听你说"); return; }
+  if (performance.now() - lastAssistantAudioAt < 900) { setMainState("智子播报中", "正在把 chief 的真实结果念给你"); return; }
+  setMainState("对话中", "智子在线，可随时打断");
+}
+function log(dir, ev) {
+  if (dir === "in") { counts[ev.type] = (counts[ev.type] || 0) + 1; $("#cnt").textContent = Object.entries(counts).map(([k, v]) => k.replace("session.", "") + " " + v).join(" · "); }
+  if (/audio\.(append|delta)$/.test(ev.type) || /transcript\.delta$/.test(ev.type)) return;
+  const d = document.createElement("div"); d.className = ev.type === "error" ? "err" : dir;
+  const e = Object.assign({}, ev); delete e.event_id; if (e.session && e.session.instructions) e.session = Object.assign({}, e.session, {instructions: "…"});
+  d.textContent = (dir === "in" ? "← " : "→ ") + new Date().toLocaleTimeString() + " " + JSON.stringify(e);
+  $("#log").appendChild(d); $("#log").scrollTop = 1e9;
+}
+function send(ev) { if (!ws || ws.readyState !== 1) return false; ev.event_id = "ev_" + Math.random().toString(36).slice(2, 12); ws.send(JSON.stringify(ev)); log("out", ev); return true; }
+function b64(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+function median(a) { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; }
+function clearEmpty() { const e = $("#chat .empty"); if (e) e.remove(); }
+function addMsg(role, text, meta) {
+  clearEmpty();
+  const who = role === "user" ? "我" : role === "assistant" ? "智子" : role === "chief" ? "chief 后台" : "系统";
+  const icon = role === "user" ? "我" : role === "assistant" ? "智" : role === "chief" ? "幕" : "i";
+  const wrap = document.createElement("div"); wrap.className = "msg " + role;
+  wrap.innerHTML = `<div class="avatar">${icon}</div><div class="body"><div class="meta"><b>${who}</b><span>${esc(meta || new Date().toLocaleTimeString())}</span></div><div class="text"></div></div>`;
+  wrap.querySelector(".text").textContent = text;
+  $("#chat").appendChild(wrap); $("#chat").scrollTop = 1e9;
+  return wrap;
+}
+function noteTranscript(role, delta) {
+  if (!delta) return;
+  const last = transcriptLog[transcriptLog.length - 1];
+  if (last && last.role === role) last.text += delta; else transcriptLog.push({role, text: delta});
+  if (transcriptLog.length > 12) transcriptLog.splice(0, transcriptLog.length - 12);
+}
+function recentTranscript() { return transcriptLog.slice(-10).map(x => ({role: x.role, text: x.text})); }
+function tierLabel(tier) { return tier === "tier0-fast" ? "快通道" : tier === "tier1-llm" ? "chief 大脑" : tier === "tier2-handoff" ? "后台转交" : (tier || "chief"); }
+function chiefCard(task, source) {
+  const card = addMsg("chief", "chief 后台处理中…", "pending");
+  card.dataset.task = task;
+  const meta = card.querySelector(".meta span");
+  const body = card.querySelector(".text");
+  meta.innerHTML = `<span class="pending">${esc(source || "查询中")}</span>`;
+  return {card, meta, body};
+}
+function finishChiefCard(slot, data, error) {
+  if (error) {
+    slot.meta.innerHTML = `<span class="errtext">查询失败</span>`;
+    slot.body.textContent = error;
+    return;
+  }
+  const ms = Number(data.latency_ms || 0);
+  const sec = ms >= 1000 ? (ms / 1000).toFixed(1) + "s" : ms + "ms";
+  slot.meta.innerHTML = `<span class="tier-tag">⚡ ${esc(sec)} · ${esc(tierLabel(data.tier))}</span>`;
+  slot.body.textContent = data.reply || "chief 没有返回文字结果。";
+}
+async function pingChief() {
+  const url = chiefEndpoint(), token = chiefToken();
+  if (!url || !token) { setChief("chief 未配置", "warn"); return false; }
+  setChief("chief 连接中…", "");
+  const started = performance.now(); const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const resp = await fetch(url + "/api/ping", {headers: {Authorization: "Bearer " + token}, signal: ctrl.signal});
+    const ms = Math.max(1, Math.round(performance.now() - started));
+    if (resp.ok) { setChief(`chief 后台在线 (${ms} ms)`, "good"); return true; }
+    setChief("chief 鉴权或地址错误", "bad"); return false;
+  } catch (e) {
+    setChief("chief 连接失败", "bad"); return false;
+  } finally { clearTimeout(timer); }
+}
+function speechPayload(reply) {
+  return "请把下面 chief 后台真实查询结论直接用自然口语念给主人，不要添加没有的信息：\n---\n" + reply;
+}
+function injectToLive(reply, delegationId) {
+  if (!running || !ws || ws.readyState !== 1) return false;
+  const ev = {type: "session.commentary.append", content: speechPayload(reply)};
+  if (delegationId) ev.delegation_id = delegationId;
+  return send(ev);
+}
+async function callChief(task, opts) {
+  opts = opts || {};
+  task = String(task || "").trim();
+  if (!task) return null;
+  const url = chiefEndpoint(), token = chiefToken();
+  if (!url || !token) {
+    addMsg("chief", "还没有配置 chief 桥接地址或访问令牌。请打开右上角「设置」，或使用带 #bridge=...&token=... 的书签链接。", "未配置");
+    $("#settingsPanel").classList.remove("hidden");
+    return null;
+  }
+  const key = normTask(task), now = Date.now();
+  if (!opts.force) {
+    const cool = autoCooldown.get(key) || 0;
+    if (now - cool < 8000) return null;
+    autoCooldown.set(key, now);
+  }
+  chiefInflight++; updateState();
+  const slot = chiefCard(task, opts.source || "chief 查询中");
+  const started = performance.now(); const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 30000);
+  try {
+    const resp = await fetch(url + "/api/delegate", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", Authorization: "Bearer " + token},
+      body: JSON.stringify({task, transcript: recentTranscript(), session_id: sophonSessionId || ""}),
+      signal: ctrl.signal
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok || !data.reply) throw new Error((data && data.error) || ("HTTP " + resp.status));
+    data.client_latency_ms = Math.round(performance.now() - started);
+    finishChiefCard(slot, data, null);
+    injectToLive(String(data.reply), opts.delegationId || "");
+    return data;
+  } catch (e) {
+    const msg = "chief 调用失败：" + (e && e.message ? e.message : e);
+    finishChiefCard(slot, null, msg);
+    return null;
+  } finally {
+    clearTimeout(timer); chiefInflight = Math.max(0, chiefInflight - 1); updateState();
+  }
+}
+function triggerIntent(text) {
+  const s = String(text || "").toLowerCase();
+  return /chief|奇夫|幕僚|帮我查|帮我看|磁盘|存储|空间|状态|进度|其他\s*bot|机器人|待办|item|服务|orca|uu\s*远程|重启|升级|清理|发给|转交|体检/.test(s);
+}
+function registerNativeTask(task) { nativeTasks.set(normTask(task), Date.now()); }
+function nativeRecentlyCovers(task) {
+  const now = Date.now();
+  for (const [k, t] of nativeTasks.entries()) {
+    if (now - t < 10000 && sameTask(k, task)) return true;
+  }
+  return false;
+}
+function maybeAutoDelegate(text) {
+  if (!$("#autoDeleg").checked) return;
+  const task = String(text || "").trim();
+  if (task.length < 4 || !triggerIntent(task)) return;
+  if (nativeRecentlyCovers(task)) return;
+  callChief(task, {source: "智能自动委派"});
+}
+function settleInputSoon(immediate) {
+  clearTimeout(inputSettleTimer); clearTimeout(nativeGraceTimer);
+  const text = inputBuf.trim();
+  if (!text) return;
+  const pauseMs = immediate ? 0 : 1100;
+  inputSettleTimer = setTimeout(() => {
+    nativeGraceTimer = setTimeout(() => maybeAutoDelegate(text), 1200);
+  }, pauseMs);
+}
+async function onDelegation(d) {
+  if (!d || !d.id || handledDelegations.has(d.id)) return;
+  handledDelegations.add(d.id);
+  const task = d.task || (curUser && curUser.textContent) || inputBuf || "";
+  registerNativeTask(task);
+  await callChief(task, {source: "原生委派", delegationId: d.id});
+}
+async function start() {
+  ctx = new AudioContext();
+  stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1}});
+  const code = `class P extends AudioWorkletProcessor{process(i){const c=i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor("cap",P)`;
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], {type: "application/javascript"})));
+  src = ctx.createMediaStreamSource(stream); node = new AudioWorkletNode(ctx, "cap"); src.connect(node);
+  let acc = [], accN = 0, pos = 0; const ratio = ctx.sampleRate / 16000;
+  node.port.onmessage = e => {
+    const x = e.data; let s2 = 0; for (const v of x) s2 += v * v; const rms = Math.sqrt(s2 / x.length);
+    $("#mic").style.width = Math.min(100, rms * 600) + "%";
+    const now = performance.now();
+    if (rms > 0.02) { lastUserVoice = now; waitingReply = true; updateState(); }
+    const out = []; while (pos < x.length - 1) { const i = Math.floor(pos), f = pos - i; out.push(x[i] * (1 - f) + x[i + 1] * f); pos += ratio; } pos -= x.length;
+    acc.push(out); accN += out.length;
+    if (accN >= 640 && ws && ws.readyState === 1 && running) {
+      const pcm = new Int16Array(accN); let k = 0; for (const a of acc) for (const v of a) pcm[k++] = Math.max(-32768, Math.min(32767, v * 32767));
+      acc = []; accN = 0; send({type: "session.input_audio.append", audio: b64(new Uint8Array(pcm.buffer))});
+    }
+  };
+  ws = new WebSocket(WSURL);
+  ws.onopen = () => {
+    setConn("连接中…", "warn");
+    const session = {model: "gpt-live-1", audio: {format: {type: "audio/pcm", rate: 16000}, output: {voice: $("#voice").value}}, store: false, instructions: $("#ins").value, delegation: {type: "client"}};
+    send({type: "session.start", session});
+  };
+  ws.onmessage = e => onEvent(JSON.parse(e.data));
+  ws.onclose = () => { setConn("已断开", "bad"); stop(true); };
+  ws.onerror = () => setConn("连接出错", "bad");
+}
+function onEvent(ev) {
+  log("in", ev);
+  const t = ev.type;
+  if (t === "session.started") {
+    running = true; sophonSessionId = ev.session.id || ""; setConn("通话中", "good"); playT = ctx.currentTime + 0.1; updateState();
+  } else if (t === "session.output_audio.delta") {
+    const u8 = Uint8Array.from(atob(ev.delta), c => c.charCodeAt(0)); const pcm = new Int16Array(u8.buffer);
+    const f = new Float32Array(pcm.length); let peak = 0; for (let i = 0; i < pcm.length; i++) { f[i] = pcm[i] / 32768; peak = Math.max(peak, Math.abs(pcm[i])); }
+    const buf = ctx.createBuffer(1, f.length, 16000); buf.copyToChannel(f, 0);
+    const s = ctx.createBufferSource(); s.buffer = buf; s.connect(ctx.destination);
+    if (playT < ctx.currentTime + 0.02) playT = ctx.currentTime + 0.04;
+    if (playT > ctx.currentTime + 0.6) playT = ctx.currentTime + 0.12;
+    s.start(playT);
+    if (peak > 600) {
+      const at = performance.now() + (playT - ctx.currentTime) * 1000;
+      if (waitingReply && performance.now() - lastUserVoice < 6000) { const l = (at - lastUserVoice) / 1000; if (l > 0 && l < 8) lats.push(l); waitingReply = false; }
+      lastAssistantAudioAt = performance.now(); setMainState("智子播报中", "正在把 chief 的真实结果念给你");
+    }
+    playT += buf.duration;
+  } else if (t === "session.input_transcript.delta") {
+    if (!curUser || curAsst) { curUser = addMsg("user", "", "聆听中"); curAsst = null; inputBuf = ""; }
+    curUser.querySelector(".text").textContent += ev.delta; noteTranscript("user", ev.delta); inputBuf += ev.delta; waitingReply = true; updateState();
+    settleInputSoon(false);
+  } else if (t === "session.output_transcript.delta") {
+    if (!curAsst) curAsst = addMsg("assistant", "", "智子");
+    curAsst.querySelector(".text").textContent += ev.delta; noteTranscript("assistant", ev.delta); curUser = null; $("#chat").scrollTop = 1e9;
+    settleInputSoon(true);
+  } else if (t === "session.delegation.created") {
+    curAsst = null; onDelegation(ev.delegation);
+  } else if (t === "error") {
+    addMsg("system", "错误：" + ((ev.error && ev.error.message) || "未知错误"), "协议错误");
+  } else if (t === "session.closed") {
+    setConn("会话已结束", "warn");
+  }
+}
+function stop(fromClose) {
+  running = false; sophonSessionId = "";
+  try { if (!fromClose && ws && ws.readyState === 1) send({type: "session.close"}); } catch (e) {}
+  try { ws && !fromClose && ws.close(); } catch (e) {}
+  try { stream && stream.getTracks().forEach(tr => tr.stop()); } catch (e) {}
+  try { ctx && ctx.close(); } catch (e) {}
+  ws = null; ctx = null; stream = null; $("#go").innerHTML = "开始与<br>chief 通话"; $("#go").className = "call-button"; $("#mic").style.width = "0"; inputBuf = ""; updateState();
+}
+function applyHashConfig() {
+  if (!location.hash || location.hash.length < 2) return;
+  const params = new URLSearchParams(location.hash.slice(1));
+  const bridge = params.get("bridge"), token = params.get("token");
+  if (bridge) { $("#chiefurl").value = bridge; lsSet("sophon.chiefBridgeUrl", bridge); }
+  if (token) { $("#chieftoken").value = token; lsSet("sophon.chiefBridgeToken", token); }
+  history.replaceState(null, "", location.pathname + location.search);
+  setTimeout(pingChief, 30);
+}
+function initControls() {
+  $("#chiefurl").value = lsGet("sophon.chiefBridgeUrl") || PLUGIN_DEFAULT_BRIDGE_URL || "";
+  $("#chieftoken").value = lsGet("sophon.chiefBridgeToken");
+  $("#chiefurl").addEventListener("change", () => { lsSet("sophon.chiefBridgeUrl", $("#chiefurl").value.trim()); pingChief(); });
+  $("#chieftoken").addEventListener("change", () => { lsSet("sophon.chiefBridgeToken", $("#chieftoken").value.trim()); pingChief(); });
+  $("#chieftest").addEventListener("click", pingChief);
+  $("#clearCfg").addEventListener("click", () => { lsDel("sophon.chiefBridgeUrl"); lsDel("sophon.chiefBridgeToken"); $("#chiefurl").value = ""; $("#chieftoken").value = ""; setChief("chief 未配置", "warn"); });
+  const auto = lsGet(AUTO_KEY); $("#autoDeleg").checked = auto !== "0";
+  $("#autoDeleg").addEventListener("change", () => lsSet(AUTO_KEY, $("#autoDeleg").checked ? "1" : "0"));
+  $("#settingsToggle").addEventListener("click", () => { $("#settingsPanel").classList.toggle("hidden"); $("#logPanel").classList.add("hidden"); });
+  $("#logToggle").addEventListener("click", () => { $("#logPanel").classList.toggle("hidden"); $("#settingsPanel").classList.add("hidden"); });
+  $("#clearChat").addEventListener("click", () => { $("#chat").innerHTML = ""; });
+  document.querySelectorAll(".chip").forEach(btn => btn.addEventListener("click", () => callChief(btn.dataset.task, {source: "快捷指令", force: true})));
+  $("#textForm").addEventListener("submit", ev => {
+    ev.preventDefault();
+    const text = $("#textCmd").value.trim(); if (!text) return;
+    addMsg("user", text, "文字指令"); $("#textCmd").value = "";
+    callChief(text, {source: "文字指令", force: true});
+  });
+  $("#go").onclick = async () => {
+    if (ws) { stop(false); setConn("已结束", "warn"); return; }
+    $("#go").innerHTML = "挂断"; $("#go").className = "call-button stop";
+    try { await start(); } catch (e) { setConn("启动失败", "bad"); addMsg("system", "启动失败：" + (e && e.message ? e.message : e), "麦克风或连接"); stop(true); }
+  };
+}
+initControls();
+applyHashConfig();
+setChief(chiefEndpoint() && chiefToken() ? "chief 待测试" : "chief 未配置", chiefEndpoint() && chiefToken() ? "" : "warn");
+if (chiefEndpoint() && chiefToken()) pingChief();
+setInterval(pingChief, 15000);
+setInterval(updateState, 500);
+updateState();
+</script>
+</body>
+</html>
+SOPHON_CHIEF_CONSOLE_HTML
+  python3 - "$REPO_DIR/live/sophon_live/static/index.html" "$CHIEF_BRIDGE_URL" <<'PY'
 import json
-import re
 import sys
 from pathlib import Path
 
 path = Path(sys.argv[1])
-default_url = (sys.argv[2] if len(sys.argv) > 2 else "").strip()
-h = path.read_text(encoding="utf-8")
-
-
-def js_string(s: str) -> str:
-    return json.dumps(s, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-
-
-if "SOPHON_CHIEF_PATCH_V1" in h:
-    h = re.sub(
-        r"const CHIEF_DEFAULT_URL = .*?;\n",
-        "const CHIEF_DEFAULT_URL = " + js_string(default_url) + ";\n",
-        h,
-        count=1,
-    )
-    path.write_text(h, encoding="utf-8")
-    print("already patched; refreshed chief default URL")
-    raise SystemExit(0)
-
-persona = "你是 chief，主人的本机与全盘进度幕僚。说话简短、利落、自然，像得力助手一样。日常闲聊直接一两句回复。只要主人要求查机器状态、磁盘、服务、项目或 Bot 进度、GitHub、Linear、Slack，或要求执行本机或后台任务，你先用一句很短的口语回应，例如“好嘞，我查一下”，然后立刻调用 delegate 委派给后端，不要自己编造结果。委派结果返回后，用自然口语转述，不要逐字念长路径或网址。"
-h2, n = re.subn(
-    r'<textarea id="ins" rows="6">.*?</textarea>',
-    '<textarea id="ins" rows="6">' + persona + '</textarea>',
-    h,
-    count=1,
-    flags=re.S,
-)
-if n != 1:
-    raise SystemExit("persona textarea not found")
-h = h2
-
-old_be = '<select id="be"><option value="auto" selected>内置演示后端</option><option value="manual">手动回答</option></select>'
-new_be = '<select id="be"><option value="chief" selected>chief 后台大脑</option><option value="auto">内置演示后端</option><option value="manual">手动回答</option></select>'
-if old_be not in h:
-    raise SystemExit("backend select not found")
-h = h.replace(old_be, new_be, 1)
-
-old_hint = "问时间、日期、天气、关灯这类事会触发委派：内置演示后端查真实时间和天气（Open-Meteo），设备类操作模拟成功；其他问题可切到“手动回答”自己当后端。"
-new_hint = "查机器状态、磁盘、项目或 Bot 进度、GitHub、Linear、Slack，以及下达后台执行任务时，会委派给 chief；请先在上方填好桥接地址和访问令牌。也可切回内置演示后端或手动回答。"
-if old_hint in h:
-    h = h.replace(old_hint, new_hint, 1)
-
-bridge_html = '''    <div id="chiefcfg" style="border:1px solid var(--line);border-radius:8px;padding:8px;background:#0d1117">
-      <label>chief 桥接设置</label>
-      <div style="margin-bottom:6px"><input id="chiefurl" type="text" placeholder="桥接地址，例如 http://网内地址:8785" autocomplete="off"></div>
-      <div style="margin-bottom:6px"><input id="chieftoken" type="password" placeholder="访问令牌（只保存在此浏览器）" autocomplete="off"></div>
-      <div class="row"><button id="chieftest" type="button">测试连接</button><span id="chiefstatus" class="hint">未测试</span></div>
-    </div>
-'''
-anchor = '    <div class="row">\n      <div><label>注入方式</label>'
-if anchor not in h:
-    raise SystemExit("settings insertion anchor not found")
-h = h.replace(anchor, bridge_html + anchor, 1)
-
-js_anchor = 'const $ = s => document.querySelector(s);\n'
-if js_anchor not in h:
-    raise SystemExit("script anchor not found")
-chief_js = '''/* SOPHON_CHIEF_PATCH_V1 */
-const CHIEF_DEFAULT_URL = __DEFAULT_URL_JSON__;
-let transcriptLog = [];
-window.sophonSessionId = "";
-function lsGet(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
-function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
-function chiefEndpoint() { const el = $("#chiefurl"); return ((el && el.value) || "").trim().replace(/\\/+$/, ""); }
-function chiefToken() { const el = $("#chieftoken"); return ((el && el.value) || "").trim(); }
-function noteTranscript(role, delta) {
-  if (!delta) return;
-  const last = transcriptLog[transcriptLog.length - 1];
-  if (last && last.role === role) last.text += delta;
-  else transcriptLog.push({role, text: delta});
-  if (transcriptLog.length > 12) transcriptLog.splice(0, transcriptLog.length - 12);
-}
-function recentTranscript() { return transcriptLog.slice(-10).map(x => ({role: x.role, text: x.text})); }
-function setChiefStatus(text, color) { const el = $("#chiefstatus"); if (!el) return; el.textContent = text; el.style.color = color || ""; }
-async function testChiefConnection() {
-  const url = chiefEndpoint(), token = chiefToken();
-  if (!url) { setChiefStatus("请先填桥接地址", "var(--warn)"); return; }
-  if (!token) { setChiefStatus("请先填访问令牌", "var(--warn)"); return; }
-  setChiefStatus("测试中…", "var(--sub)");
-  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 8000);
-  try {
-    const resp = await fetch(url + "/api/ping", {headers: {Authorization: "Bearer " + token}, signal: ctrl.signal});
-    if (resp.ok) setChiefStatus("连接正常", "var(--acc)");
-    else setChiefStatus("鉴权或地址错误（HTTP " + resp.status + "）", "var(--bad)");
-  } catch (e) {
-    setChiefStatus("连接失败：" + (e && e.message ? e.message : e), "var(--bad)");
-  } finally { clearTimeout(timer); }
-}
-(function initChiefBridgeControls() {
-  const u = $("#chiefurl"), t = $("#chieftoken"), b = $("#chieftest");
-  if (!u || !t || !b) return;
-  u.value = lsGet("sophon.chiefBridgeUrl") || CHIEF_DEFAULT_URL || "";
-  t.value = lsGet("sophon.chiefBridgeToken") || "";
-  u.addEventListener("change", () => lsSet("sophon.chiefBridgeUrl", u.value.trim()));
-  u.addEventListener("blur", () => lsSet("sophon.chiefBridgeUrl", u.value.trim()));
-  t.addEventListener("change", () => lsSet("sophon.chiefBridgeToken", t.value.trim()));
-  t.addEventListener("blur", () => lsSet("sophon.chiefBridgeToken", t.value.trim()));
-  b.addEventListener("click", testChiefConnection);
-})();
-'''.replace("__DEFAULT_URL_JSON__", js_string(default_url))
-h = h.replace(js_anchor, js_anchor + chief_js, 1)
-
-old_started = 'if (t === "session.started") { running = true; setSt("对话中 · " + ev.session.id.slice(0, 14), "on"); playT = ctx.currentTime + 0.1; }'
-new_started = 'if (t === "session.started") { running = true; window.sophonSessionId = ev.session.id || ""; setSt("对话中 · " + ev.session.id.slice(0, 14), "on"); playT = ctx.currentTime + 0.1; }'
-if old_started not in h:
-    raise SystemExit("session.started handler not found")
-h = h.replace(old_started, new_started, 1)
-
-old_user_delta = 'curUser.textContent += ev.delta; waitingReply = true;'
-new_user_delta = 'curUser.textContent += ev.delta; noteTranscript("user", ev.delta); waitingReply = true;'
-if old_user_delta not in h:
-    raise SystemExit("input transcript handler not found")
-h = h.replace(old_user_delta, new_user_delta, 1)
-
-old_asst_delta = 'curAsst.textContent += ev.delta; curUser = null; $("#chat").scrollTop = 1e9;'
-new_asst_delta = 'curAsst.textContent += ev.delta; noteTranscript("assistant", ev.delta); curUser = null; $("#chat").scrollTop = 1e9;'
-if old_asst_delta not in h:
-    raise SystemExit("output transcript handler not found")
-h = h.replace(old_asst_delta, new_asst_delta, 1)
-
-start = h.find("async function onDelegation(d) {")
-end = h.find("function inject(id, text, via, setR) {", start)
-if start < 0 or end < 0:
-    raise SystemExit("onDelegation block not found")
-new_ondelegation = '''async function onDelegation(d) {
-  nDeleg++; $("#ndl").textContent = nDeleg; lastDelegId = d.id;
-  const card = document.createElement("div"); card.className = "deleg";
-  card.innerHTML = `<div>🔀 委派 <b></b></div><div class="t">delegation_id ${d.id}</div><div class="r">后端处理中…</div>`;
-  card.querySelector("b").textContent = d.task || "（未带任务文本）"; $("#chat").appendChild(card); $("#chat").scrollTop = 1e9;
-  const setR = t => card.querySelector(".r").textContent = t;
-  if ($("#be").value === "manual") { pendingDeleg = {id: d.id, setR}; $("#manual").style.display = ""; $("#mtask").textContent = d.task || d.id; $("#mtext").focus(); setR("等你手动回答…"); return; }
-  if ($("#be").value === "chief") {
-    const url = chiefEndpoint(), token = chiefToken();
-    const task = d.task || (curUser && curUser.textContent) || "";
-    if (!url || !token) {
-      const msg = "chief 桥接还没有配置好，请先在左侧填写桥接地址和访问令牌。";
-      inject(d.id, msg, $("#via").value, setR);
-      setR("chief 未配置：请填写桥接地址和访问令牌");
-      return;
-    }
-    setR("chief 处理中…");
-    const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 56000);
-    try {
-      const resp = await fetch(url + "/api/delegate", {
-        method: "POST",
-        headers: {"Content-Type": "application/json", Authorization: "Bearer " + token},
-        body: JSON.stringify({task, transcript: recentTranscript(), session_id: window.sophonSessionId || ""}),
-        signal: ctrl.signal,
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok || !data.ok || !data.reply) throw new Error((data && data.error) || ("HTTP " + resp.status));
-      inject(d.id, String(data.reply), $("#via").value, setR);
-    } catch (e) {
-      const detail = "chief 调用失败：" + (e && e.message ? e.message : e);
-      inject(d.id, "chief 后台暂时没有应答，请检查桥接连接后再试。", $("#via").value, setR);
-      setR(detail);
-    } finally { clearTimeout(timer); }
-    return;
-  }
-  let r = null;
-  try { r = await demoBackend(d.task || (curUser && curUser.textContent) || ""); } catch (e) { r = null; }
-  if (r === null) { pendingDeleg = {id: d.id, setR}; $("#manual").style.display = ""; $("#mtask").textContent = d.task || d.id; setR("演示后端答不了这个，请手动回答（或 10 秒后自动兜底）");
-    setTimeout(() => { if (pendingDeleg && pendingDeleg.id === d.id) inject(d.id, /[一-鿿]/.test(d.task || "") ? "这个后端暂时查不到，请委婉地告诉用户，换个问法试试。" : "The backend couldn't find this; tell the user politely and suggest rephrasing.", $("#via").value, setR); }, 10000); return; }
-  setTimeout(() => inject(d.id, r, $("#via").value, setR), Math.max(0, +$("#bdelay").value) * 1000);
-}
-'''
-h = h[:start] + new_ondelegation + h[end:]
-
-path.write_text(h, encoding="utf-8")
-print("patched chief live page")
+url = (sys.argv[2] if len(sys.argv) > 2 else "").strip()
+s = path.read_text(encoding="utf-8")
+s = s.replace("__CHIEF_BRIDGE_URL_JSON__", json.dumps(url, ensure_ascii=False), 1)
+path.write_text(s, encoding="utf-8")
 PY
 
-  write_status "running" "live" "0.28" "Starting Live gateway on port $LIVE_PORT (first run downloads the small ASR model)..."
+  echo "[live] Patching sophon_live gateway: CPU-ASR fallback + unbound commentary speech..."
+  python3 - "$REPO_DIR/live/sophon_live/gateway.py" <<'SOPHON_PATCH_GATEWAY_PY'
+#!/usr/bin/env python3
+"""Idempotent Sophon Live gateway patches used by scripts/run.sh."""
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+s = path.read_text(encoding="utf-8")
+
+if "SOPHON_CHIEF_CPU_ASR_V1" not in s:
+    old = '''    def __init__(self, path: str, device: str = "cuda"):
+        import torch
+        import transformers
+        self.torch = torch
+        self.proc = transformers.AutoProcessor.from_pretrained(path)
+        self.model = transformers.AutoModelForMultimodalLM.from_pretrained(path, torch_dtype=torch.bfloat16).to(device).eval()
+        self.device = device
+'''
+    new = '''    def __init__(self, path: str, device: str = "cuda"):
+        import torch
+        import transformers
+        # SOPHON_CHIEF_CPU_ASR_V1: CUDA_VISIBLE_DEVICES="" makes CUDA unavailable;
+        # in that case run the small 0.6B ASR on CPU instead of crashing an L4 session.
+        self.torch = torch
+        self.device = device if (device != "cuda" or torch.cuda.is_available()) else "cpu"
+        self.dtype = torch.bfloat16 if self.device.startswith("cuda") else torch.float32
+        self.proc = transformers.AutoProcessor.from_pretrained(path)
+        self.model = transformers.AutoModelForMultimodalLM.from_pretrained(path, torch_dtype=self.dtype).to(self.device).eval()
+'''
+    if old not in s:
+        raise SystemExit("ASR constructor block not found")
+    s = s.replace(old, new, 1)
+    old_call = 'inp = self.proc.apply_transcription_request(audio=a16k).to(self.device, self.torch.bfloat16)'
+    new_call = 'inp = self.proc.apply_transcription_request(audio=a16k).to(self.device, self.dtype)'
+    if old_call not in s:
+        raise SystemExit("ASR dtype call not found")
+    s = s.replace(old_call, new_call, 1)
+
+if "SOPHON_CHIEF_UNBOUND_SAY_V1" not in s:
+    old = '''            if d is None:
+                log.warning("%s with unknown delegation_id=%s is accepted but has no effect", t, did); return
+'''
+    new = '''            if d is None:
+                # SOPHON_CHIEF_UNBOUND_SAY_V1: the chief console's fallback channel may send
+                # commentary without a model-created delegation. Treat text after the --- marker
+                # as verbatim speech so a missed 4B delegation can still be spoken aloud.
+                if kind == "commentary" and content.strip() and self.engine is not None:
+                    spoken = content.strip()
+                    if "\\n---\\n" in spoken:
+                        spoken = spoken.split("\\n---\\n", 1)[1].strip()
+                    ok = await self.engine.say(spoken)
+                    log.info("unbound commentary -> direct say ok=%s (%d chars)", ok, len(spoken))
+                else:
+                    log.warning("%s with unknown delegation_id=%s is accepted but has no effect", t, did)
+                return
+'''
+    if old not in s:
+        raise SystemExit("unbound commentary block not found")
+    s = s.replace(old, new, 1)
+
+path.write_text(s, encoding="utf-8")
+print("gateway patches applied")
+SOPHON_PATCH_GATEWAY_PY
+
+  write_status "running" "live" "0.22" "Pre-downloading Qwen3 ASR 0.6B with hf_transfer..."
+  echo "[live] Pre-downloading Qwen/Qwen3-ASR-0.6B-hf into the Hugging Face cache..."
+  if ! env HF_HUB_ENABLE_HF_TRANSFER=1 "$FLASH_DIR/.venv/bin/hf" download "Qwen/Qwen3-ASR-0.6B-hf" >"$RUN_DIR/asr-download.log" 2>&1; then
+    echo "[live] hf_transfer download did not finish; retrying once with the standard downloader..."
+    "$FLASH_DIR/.venv/bin/hf" download "Qwen/Qwen3-ASR-0.6B-hf" >>"$RUN_DIR/asr-download.log" 2>&1 \
+      || fail "Failed to pre-download Qwen/Qwen3-ASR-0.6B-hf (see asr-download.log)."
+  fi
+
+  write_status "running" "live" "0.28" "Starting Live gateway on port $LIVE_PORT..."
   echo "[live] Starting sophon_live gateway on port $LIVE_PORT..."
   live_t0=$(date +%s)
-  (
-    cd "$REPO_DIR/live"
-    env BUILD=flash PORT="$API_PORT" LIVE_PORT="$LIVE_PORT" SOPHON_LIVE_ALLOW_ORIGINS="http://127.0.0.1:$LIVE_PORT,http://localhost:$LIVE_PORT" bash start_live.sh
-  ) >"$RUN_DIR/live-start.log" 2>&1 &
-  LIVE_START_PID=$!
 
-  while kill -0 "$LIVE_START_PID" 2>/dev/null; do
-    elapsed=$(( $(date +%s) - live_t0 ))
-    prog=$(awk -v e="$elapsed" 'BEGIN{p=0.30+(e/180.0)*0.58; if(p>0.88) p=0.88; printf "%.2f", p}')
-    mins=$(( elapsed / 60 ))
-    secs=$(( elapsed % 60 ))
-    write_status "running" "live" "$prog" "Loading Live ASR and starting gateway (${mins}m ${secs}s)..."
-    sleep 5
-  done
+  launch_and_wait_live() {
+    local mode="$1"
+    local gpu_value="$2"
+    (
+      cd "$REPO_DIR/live"
+      echo "[live] start attempt mode=$mode GPU='${gpu_value}' (empty GPU means CUDA_VISIBLE_DEVICES is empty: CPU ASR, zero VRAM)"
+      env GPU="$gpu_value" BUILD=flash PORT="$API_PORT" LIVE_PORT="$LIVE_PORT" SOPHON_LIVE_ALLOW_ORIGINS="http://127.0.0.1:$LIVE_PORT,http://localhost:$LIVE_PORT" bash start_live.sh
+    ) >"$RUN_DIR/live-start-${mode}.log" 2>&1 &
+    LIVE_LAUNCH_PID=$!
+    local pid="$LIVE_LAUNCH_PID"
+    while kill -0 "$pid" 2>/dev/null; do
+      elapsed=$(( $(date +%s) - live_t0 ))
+      prog=$(awk -v e="$elapsed" 'BEGIN{p=0.30+(e/180.0)*0.58; if(p>0.88) p=0.88; printf "%.2f", p}')
+      mins=$(( elapsed / 60 ))
+      secs=$(( elapsed % 60 ))
+      write_status "running" "live" "$prog" "Loading Live ASR and starting gateway (${mins}m ${secs}s)..."
+      sleep 5
+    done
+    wait "$pid"
+    local rc=$?
+    LIVE_LAUNCH_PID=""
+    return "$rc"
+  }
 
-  if ! wait "$LIVE_START_PID"; then
-    cat "$RUN_DIR/live-start.log" 2>/dev/null || true
+  LIVE_ASR_MODE="gpu"
+  if ! launch_and_wait_live "gpu" "0"; then
+    cat "$RUN_DIR/live-start-gpu.log" 2>/dev/null || true
     tail -n 40 "$REPO_DIR/live/logs/live_${LIVE_PORT}.log" 2>/dev/null || true
-    fail "Sophon Live gateway failed to start (see logs/live_${LIVE_PORT}.log)."
+    if grep -Eiq 'CUDA out of memory|OutOfMemoryError|显存不足|cuda.*memory|CUBLAS|CUDNN|out of memory' "$RUN_DIR/live-start-gpu.log" "$REPO_DIR/live/logs/live_${LIVE_PORT}.log" 2>/dev/null; then
+      echo "[live] GPU ASR hit an out-of-memory error; retrying with CUDA_VISIBLE_DEVICES empty (CPU ASR, zero VRAM)."
+      write_status "running" "live" "0.34" "GPU ASR out of memory; retrying with zero-VRAM CPU ASR..."
+      if ! launch_and_wait_live "cpu-asr" ""; then
+        cat "$RUN_DIR/live-start-cpu-asr.log" 2>/dev/null || true
+        tail -n 40 "$REPO_DIR/live/logs/live_${LIVE_PORT}.log" 2>/dev/null || true
+        fail "Sophon Live gateway failed even with CPU ASR fallback (see logs/live_${LIVE_PORT}.log)."
+      fi
+      LIVE_ASR_MODE="cpu"
+    else
+      fail "Sophon Live gateway failed to start (see logs/live_${LIVE_PORT}.log)."
+    fi
   fi
-  cat "$RUN_DIR/live-start.log" 2>/dev/null || true
+  cat "$RUN_DIR/live-start-gpu.log" 2>/dev/null || true
+  [ "$LIVE_ASR_MODE" = "cpu" ] && cat "$RUN_DIR/live-start-cpu-asr.log" 2>/dev/null || true
 
   live_ok=0
   for _ in $(seq 1 20); do
-    if curl -fsS -m 2 "http://127.0.0.1:$LIVE_PORT/" 2>/dev/null | grep -q 'Sophon Live'; then
+    if curl -fsS -m 2 "http://127.0.0.1:$LIVE_PORT/" 2>/dev/null | grep -q 'SOPHON_CHIEF_CONSOLE_V3'; then
       live_ok=1
       break
     fi
@@ -688,9 +1005,9 @@ fi
 stop_heartbeat_loop
 touch_heartbeat
 
-OUTPUTS_JSON=$(python3 - "$GPU_NAME" "$GPU_MEM_MIB" "$CACHE_MODE" "$SERVED_MODEL" "$LANGUAGE" "$WEB_PORT" "$API_PORT" "$LIVE_PORT" "$LIVE_ACTIVE" <<'PY'
+OUTPUTS_JSON=$(python3 - "$GPU_NAME" "$GPU_MEM_MIB" "$CACHE_MODE" "$SERVED_MODEL" "$LANGUAGE" "$WEB_PORT" "$API_PORT" "$LIVE_PORT" "$LIVE_ACTIVE" "${LIVE_ASR_MODE:-disabled}" <<'PY'
 import json, sys
-gpu, mem, mode, model, lang, wport, aport, lport, live_active = sys.argv[1:10]
+gpu, mem, mode, model, lang, wport, aport, lport, live_active, live_asr_mode = sys.argv[1:11]
 print(json.dumps({
     "gpu": f"{gpu} ({mem} MiB)",
     "cache_source": mode,
@@ -700,6 +1017,7 @@ print(json.dumps({
     "api_port": int(aport),
     "live_enabled": live_active == "1",
     "live_port": int(lport),
+    "live_asr_mode": live_asr_mode,
 }, ensure_ascii=False))
 PY
 )

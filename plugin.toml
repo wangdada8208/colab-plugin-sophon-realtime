@@ -1,6 +1,6 @@
 api = 1
 id = "sophon-realtime"
-version = "0.2.1"
+version = "0.3.0"
 needs = ["hf_token"]
 
 [name]
@@ -8,8 +8,8 @@ en = "Sophon-Realtime Voice Chat"
 zh-CN = "智子 Sophon-Realtime 全双工语音"
 
 [description]
-en = "Run Sophon-Realtime-4B-Flash on a Colab L4 GPU with automatic Google Drive cache detection (when mounted), local port-forwarded voice chat UI, and an optional GPT-Live gateway that can delegate backend work to your own chief bridge."
-zh-CN = "在 Colab L4 上一键部署 Sophon-Realtime-4B-Flash 全双工语音对话；自动复用 Google 云端硬盘缓存，本机端口转发免隧道，并可开启 Live 网关，把后端查询委派给你自己的 chief 桥接服务。"
+en = "Run Sophon-Realtime-4B-Flash on a Colab L4 GPU with automatic Google Drive cache detection (when mounted), local port-forwarded voice chat UI, and a polished chief voice console with fast backend delegation, automatic missed-delegation fallback, ASR pre-download, and zero-VRAM CPU ASR recovery."
+zh-CN = "在 Colab L4 上一键部署 Sophon-Realtime-4B-Flash 全双工语音对话；自动复用 Google 云端硬盘缓存，本机端口转发免隧道，并提供高颜值 chief 语音幕僚控制台、智能漏委派兜底、ASR 预下载与零显存 CPU ASR 防崩回退。"
 
 [provision]
 accelerator = "L4"
@@ -100,8 +100,8 @@ default = ""
 en = "chief bridge URL (optional)"
 zh-CN = "chief 桥接地址（可选）"
 [inputs.help]
-en = "Optional base URL of your own chief bridge, for example http://<tailscale-ip>:8785. You can also fill it in the web page; the browser remembers it locally."
-zh-CN = "你自己的 chief 桥接服务地址，例如 http://<tailscale-ip>:8785。也可以进网页后再填，浏览器会只在本地记住。"
+en = "Optional base URL of your own chief bridge, for example http://<tailscale-ip>:8785. You can also fill it in the web page or use a one-click #bridge=...&token=... bookmark; the browser remembers it locally and clears the token from the address bar."
+zh-CN = "你自己的 chief 桥接服务地址，例如 http://<tailscale-ip>:8785。也可以进网页后再填，或用 #bridge=...&token=... 一键书签；浏览器只在本地记住，并会立刻清空地址栏令牌。"
 
 [run]
 script = "worker.sh"
