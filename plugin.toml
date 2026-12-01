@@ -1,6 +1,6 @@
 api = 1
 id = "sophon-realtime"
-version = "0.1.1"
+version = "0.2.0"
 needs = ["hf_token"]
 
 [name]
@@ -8,8 +8,8 @@ en = "Sophon-Realtime Voice Chat"
 zh-CN = "智子 Sophon-Realtime 全双工语音"
 
 [description]
-en = "Run Sophon-Realtime-4B-Flash on a Colab L4 GPU with automatic Google Drive cache detection (when mounted) and local port-forwarded voice chat UI (no external tunnel required)."
-zh-CN = "在 Colab L4 上一键部署 Sophon-Realtime-4B-Flash 全双工语音对话；若已挂载 Google 云端硬盘缓存则自动极速恢复，否则自动安装下载，直接通过本机端口转发打开语音网页（免隧道、原生支持麦克风）。"
+en = "Run Sophon-Realtime-4B-Flash on a Colab L4 GPU with automatic Google Drive cache detection (when mounted), local port-forwarded voice chat UI, and an optional GPT-Live gateway that can delegate backend work to your own chief bridge."
+zh-CN = "在 Colab L4 上一键部署 Sophon-Realtime-4B-Flash 全双工语音对话；自动复用 Google 云端硬盘缓存，本机端口转发免隧道，并可开启 Live 网关，把后端查询委派给你自己的 chief 桥接服务。"
 
 [provision]
 accelerator = "L4"
@@ -66,6 +66,43 @@ zh-CN = "Realtime 后端端口（VM）"
 en = "Port for the Sophon OpenAI-compatible Realtime API. Do not use 8080."
 zh-CN = "Sophon OpenAI 兼容 Realtime API 端口，默认 8000（不要填 8080）。"
 
+[[inputs]]
+id = "enable_live"
+type = "bool"
+required = false
+default = true
+[inputs.label]
+en = "Enable Live gateway"
+zh-CN = "开启 Live 网关"
+[inputs.help]
+en = "Start the GPT-Live compatible gateway that can delegate backend work to your chief bridge."
+zh-CN = "启动兼容 GPT-Live 的 Live 网关，可把后端查询委派给你的 chief 桥接服务。"
+
+[[inputs]]
+id = "live_port"
+type = "number"
+default = 8780
+min = 1024
+max = 65535
+[inputs.label]
+en = "Live gateway port on VM"
+zh-CN = "Live 网关端口（VM）"
+[inputs.help]
+en = "Port for the Sophon Live gateway and browser voice console. Do not use 8080."
+zh-CN = "Sophon Live 网关与浏览器语音台端口，默认 8780（不要填 8080）。"
+
+[[inputs]]
+id = "chief_bridge_url"
+type = "text"
+required = false
+default = ""
+[inputs.label]
+en = "chief bridge URL (optional)"
+zh-CN = "chief 桥接地址（可选）"
+[inputs.help]
+en = "Optional base URL of your own chief bridge, for example http://<tailscale-ip>:8785. You can also fill it in the web page; the browser remembers it locally."
+zh-CN = "你自己的 chief 桥接服务地址，例如 http://<tailscale-ip>:8785。也可以进网页后再填，浏览器会只在本地记住。"
+
 [run]
 script = "worker.sh"
 
@@ -92,6 +129,22 @@ id = "web"
 [stages.label]
 en = "Start voice web interface"
 zh-CN = "启动全双工语音网页"
+
+[[stages]]
+id = "live"
+[stages.label]
+en = "Start Live gateway for backend brain"
+zh-CN = "启动 Live 网关（对接后台大脑）"
+
+[[endpoints]]
+id = "live"
+port_input = "live_port"
+path = "/"
+health = "/"
+kind = "http"
+[endpoints.label]
+en = "Sophon × chief Live voice console"
+zh-CN = "智子 × chief 全双工语音台"
 
 [[endpoints]]
 id = "web"

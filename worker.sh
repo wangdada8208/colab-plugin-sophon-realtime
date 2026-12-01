@@ -21,6 +21,9 @@ CACHE_SUBDIR="${CACHE_SUBDIR%/}"
 LANGUAGE="${PLUGIN_INPUT_LANGUAGE:-zh}"
 WEB_PORT="${PLUGIN_INPUT_WEB_PORT:-8443}"
 API_PORT="${PLUGIN_INPUT_API_PORT:-8000}"
+ENABLE_LIVE="${PLUGIN_INPUT_ENABLE_LIVE:-1}"
+LIVE_PORT="${PLUGIN_INPUT_LIVE_PORT:-8780}"
+CHIEF_BRIDGE_URL="${PLUGIN_INPUT_CHIEF_BRIDGE_URL:-}"
 
 MODEL_REPO="adventists-ai/Sophon-Realtime-4B-Flash"
 REPO_DIR="/content/sophon-realtime"
@@ -33,6 +36,8 @@ mkdir -p "$RUN_DIR"
 
 HB_PID=""
 WEB_PID=""
+LIVE_STUB_PID=""
+LIVE_ACTIVE=0
 CURRENT_STAGE="check"
 CACHE_MODE="unknown"
 GPU_NAME="unknown"
@@ -110,6 +115,12 @@ cleanup() {
   if [ -n "${WEB_PID:-}" ] && kill -0 "$WEB_PID" 2>/dev/null; then
     kill "$WEB_PID" 2>/dev/null || true
   fi
+  if [ -n "${LIVE_STUB_PID:-}" ] && kill -0 "$LIVE_STUB_PID" 2>/dev/null; then
+    kill "$LIVE_STUB_PID" 2>/dev/null || true
+  fi
+  if [ -f "$REPO_DIR/live/stop_live.sh" ]; then
+    (cd "$REPO_DIR/live" && LIVE_PORT="$LIVE_PORT" bash stop_live.sh >/dev/null 2>&1) || true
+  fi
   if [ -f "$FLASH_DIR/stop.sh" ]; then
     (cd "$FLASH_DIR" && PORT="$API_PORT" bash stop.sh >/dev/null 2>&1) || true
   fi
@@ -128,11 +139,11 @@ start_heartbeat_loop
 
 # ---------- Stage 1: Check GPU, ports, tools, and Google Drive cache ----------
 write_status "running" "check" "0.1" "Checking ports and GPU..."
-if [ "$WEB_PORT" = "8080" ] || [ "$API_PORT" = "8080" ]; then
-  fail "Port 8080 is reserved by Colab. Please use 8443 and 8000."
+if [ "$WEB_PORT" = "8080" ] || [ "$API_PORT" = "8080" ] || [ "$LIVE_PORT" = "8080" ]; then
+  fail "Port 8080 is reserved by Colab. Please use 8443, 8000 and 8780."
 fi
-if [ "$WEB_PORT" = "$API_PORT" ]; then
-  fail "web_port ($WEB_PORT) and api_port ($API_PORT) must be different."
+if [ "$WEB_PORT" = "$API_PORT" ] || [ "$WEB_PORT" = "$LIVE_PORT" ] || [ "$API_PORT" = "$LIVE_PORT" ]; then
+  fail "web_port ($WEB_PORT), api_port ($API_PORT) and live_port ($LIVE_PORT) must all be different."
 fi
 
 if ! command -v nvidia-smi >/dev/null 2>&1; then
@@ -405,14 +416,281 @@ fi
 
 echo "[web] Voice Web UI listening on http://127.0.0.1:$WEB_PORT (backend ws://127.0.0.1:$API_PORT)"
 
+# ---------- Stage 5: Start GPT-Live gateway with chief delegation ----------
+if [ "$ENABLE_LIVE" != "0" ]; then
+  write_status "running" "live" "0.05" "Preparing Live gateway dependencies..."
+  echo "[live] Preparing sophon_live dependencies..."
+  [ -f "$REPO_DIR/live/start_live.sh" ] || fail "live/start_live.sh is missing in the restored Sophon repository."
+  [ -f "$REPO_DIR/live/sophon_live/static/index.html" ] || fail "live/sophon_live/static/index.html is missing in the restored Sophon repository."
+
+  "$FLASH_DIR/.venv/bin/python" -c 'import torch' >/dev/null 2>&1     || fail "torch is missing from the Sophon Python environment; the base vLLM install is incomplete."
+
+  live_missing=""
+  for mod in numpy websockets aiohttp scipy transformers; do
+    if ! "$FLASH_DIR/.venv/bin/python" -c "import $mod" >/dev/null 2>&1; then
+      live_missing="$live_missing $mod"
+    fi
+  done
+  if [ -n "$live_missing" ]; then
+    echo "[live] Installing missing Python dependencies:$live_missing"
+    "$FLASH_DIR/.venv/bin/python" -m pip install -q numpy websockets aiohttp scipy transformers >"$RUN_DIR/live-pip.log" 2>&1       || fail "Failed to install sophon_live Python dependencies (see live-pip.log)."
+  fi
+  if ! "$FLASH_DIR/.venv/bin/python" -c 'from transformers import AutoProcessor, AutoModelForMultimodalLM' >/dev/null 2>&1; then
+    echo "[live] Installing/upgrading transformers for Qwen3-ASR support..."
+    "$FLASH_DIR/.venv/bin/python" -m pip install -q -U transformers >"$RUN_DIR/live-pip-transformers.log" 2>&1       || fail "Failed to install a transformers version with multimodal model support (see live-pip-transformers.log)."
+  fi
+  "$FLASH_DIR/.venv/bin/python" -c 'import numpy, websockets, aiohttp, scipy, torch; from transformers import AutoProcessor, AutoModelForMultimodalLM' >/dev/null 2>&1     || fail "sophon_live dependency verification failed."
+
+  write_status "running" "live" "0.18" "Patching Live voice console for chief bridge..."
+  "$FLASH_DIR/.venv/bin/python" - "$REPO_DIR/live/sophon_live/static/index.html" "$CHIEF_BRIDGE_URL" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+default_url = (sys.argv[2] if len(sys.argv) > 2 else "").strip()
+h = path.read_text(encoding="utf-8")
+
+
+def js_string(s: str) -> str:
+    return json.dumps(s, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+if "SOPHON_CHIEF_PATCH_V1" in h:
+    h = re.sub(
+        r"const CHIEF_DEFAULT_URL = .*?;\n",
+        "const CHIEF_DEFAULT_URL = " + js_string(default_url) + ";\n",
+        h,
+        count=1,
+    )
+    path.write_text(h, encoding="utf-8")
+    print("already patched; refreshed chief default URL")
+    raise SystemExit(0)
+
+persona = "你是 chief，主人的本机与全盘进度幕僚。说话简短、利落、自然，像得力助手一样。日常闲聊直接一两句回复。只要主人要求查机器状态、磁盘、服务、项目或 Bot 进度、GitHub、Linear、Slack，或要求执行本机或后台任务，你先用一句很短的口语回应，例如“好嘞，我查一下”，然后立刻调用 delegate 委派给后端，不要自己编造结果。委派结果返回后，用自然口语转述，不要逐字念长路径或网址。"
+h2, n = re.subn(
+    r'<textarea id="ins" rows="6">.*?</textarea>',
+    '<textarea id="ins" rows="6">' + persona + '</textarea>',
+    h,
+    count=1,
+    flags=re.S,
+)
+if n != 1:
+    raise SystemExit("persona textarea not found")
+h = h2
+
+old_be = '<select id="be"><option value="auto" selected>内置演示后端</option><option value="manual">手动回答</option></select>'
+new_be = '<select id="be"><option value="chief" selected>chief 后台大脑</option><option value="auto">内置演示后端</option><option value="manual">手动回答</option></select>'
+if old_be not in h:
+    raise SystemExit("backend select not found")
+h = h.replace(old_be, new_be, 1)
+
+old_hint = "问时间、日期、天气、关灯这类事会触发委派：内置演示后端查真实时间和天气（Open-Meteo），设备类操作模拟成功；其他问题可切到“手动回答”自己当后端。"
+new_hint = "查机器状态、磁盘、项目或 Bot 进度、GitHub、Linear、Slack，以及下达后台执行任务时，会委派给 chief；请先在上方填好桥接地址和访问令牌。也可切回内置演示后端或手动回答。"
+if old_hint in h:
+    h = h.replace(old_hint, new_hint, 1)
+
+bridge_html = '''    <div id="chiefcfg" style="border:1px solid var(--line);border-radius:8px;padding:8px;background:#0d1117">
+      <label>chief 桥接设置</label>
+      <div style="margin-bottom:6px"><input id="chiefurl" type="text" placeholder="桥接地址，例如 http://网内地址:8785" autocomplete="off"></div>
+      <div style="margin-bottom:6px"><input id="chieftoken" type="password" placeholder="访问令牌（只保存在此浏览器）" autocomplete="off"></div>
+      <div class="row"><button id="chieftest" type="button">测试连接</button><span id="chiefstatus" class="hint">未测试</span></div>
+    </div>
+'''
+anchor = '    <div class="row">\n      <div><label>注入方式</label>'
+if anchor not in h:
+    raise SystemExit("settings insertion anchor not found")
+h = h.replace(anchor, bridge_html + anchor, 1)
+
+js_anchor = 'const $ = s => document.querySelector(s);\n'
+if js_anchor not in h:
+    raise SystemExit("script anchor not found")
+chief_js = '''/* SOPHON_CHIEF_PATCH_V1 */
+const CHIEF_DEFAULT_URL = __DEFAULT_URL_JSON__;
+let transcriptLog = [];
+window.sophonSessionId = "";
+function lsGet(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function chiefEndpoint() { const el = $("#chiefurl"); return ((el && el.value) || "").trim().replace(/\\/+$/, ""); }
+function chiefToken() { const el = $("#chieftoken"); return ((el && el.value) || "").trim(); }
+function noteTranscript(role, delta) {
+  if (!delta) return;
+  const last = transcriptLog[transcriptLog.length - 1];
+  if (last && last.role === role) last.text += delta;
+  else transcriptLog.push({role, text: delta});
+  if (transcriptLog.length > 12) transcriptLog.splice(0, transcriptLog.length - 12);
+}
+function recentTranscript() { return transcriptLog.slice(-10).map(x => ({role: x.role, text: x.text})); }
+function setChiefStatus(text, color) { const el = $("#chiefstatus"); if (!el) return; el.textContent = text; el.style.color = color || ""; }
+async function testChiefConnection() {
+  const url = chiefEndpoint(), token = chiefToken();
+  if (!url) { setChiefStatus("请先填桥接地址", "var(--warn)"); return; }
+  if (!token) { setChiefStatus("请先填访问令牌", "var(--warn)"); return; }
+  setChiefStatus("测试中…", "var(--sub)");
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const resp = await fetch(url + "/api/ping", {headers: {Authorization: "Bearer " + token}, signal: ctrl.signal});
+    if (resp.ok) setChiefStatus("连接正常", "var(--acc)");
+    else setChiefStatus("鉴权或地址错误（HTTP " + resp.status + "）", "var(--bad)");
+  } catch (e) {
+    setChiefStatus("连接失败：" + (e && e.message ? e.message : e), "var(--bad)");
+  } finally { clearTimeout(timer); }
+}
+(function initChiefBridgeControls() {
+  const u = $("#chiefurl"), t = $("#chieftoken"), b = $("#chieftest");
+  if (!u || !t || !b) return;
+  u.value = lsGet("sophon.chiefBridgeUrl") || CHIEF_DEFAULT_URL || "";
+  t.value = lsGet("sophon.chiefBridgeToken") || "";
+  u.addEventListener("change", () => lsSet("sophon.chiefBridgeUrl", u.value.trim()));
+  u.addEventListener("blur", () => lsSet("sophon.chiefBridgeUrl", u.value.trim()));
+  t.addEventListener("change", () => lsSet("sophon.chiefBridgeToken", t.value.trim()));
+  t.addEventListener("blur", () => lsSet("sophon.chiefBridgeToken", t.value.trim()));
+  b.addEventListener("click", testChiefConnection);
+})();
+'''.replace("__DEFAULT_URL_JSON__", js_string(default_url))
+h = h.replace(js_anchor, js_anchor + chief_js, 1)
+
+old_started = 'if (t === "session.started") { running = true; setSt("对话中 · " + ev.session.id.slice(0, 14), "on"); playT = ctx.currentTime + 0.1; }'
+new_started = 'if (t === "session.started") { running = true; window.sophonSessionId = ev.session.id || ""; setSt("对话中 · " + ev.session.id.slice(0, 14), "on"); playT = ctx.currentTime + 0.1; }'
+if old_started not in h:
+    raise SystemExit("session.started handler not found")
+h = h.replace(old_started, new_started, 1)
+
+old_user_delta = 'curUser.textContent += ev.delta; waitingReply = true;'
+new_user_delta = 'curUser.textContent += ev.delta; noteTranscript("user", ev.delta); waitingReply = true;'
+if old_user_delta not in h:
+    raise SystemExit("input transcript handler not found")
+h = h.replace(old_user_delta, new_user_delta, 1)
+
+old_asst_delta = 'curAsst.textContent += ev.delta; curUser = null; $("#chat").scrollTop = 1e9;'
+new_asst_delta = 'curAsst.textContent += ev.delta; noteTranscript("assistant", ev.delta); curUser = null; $("#chat").scrollTop = 1e9;'
+if old_asst_delta not in h:
+    raise SystemExit("output transcript handler not found")
+h = h.replace(old_asst_delta, new_asst_delta, 1)
+
+start = h.find("async function onDelegation(d) {")
+end = h.find("function inject(id, text, via, setR) {", start)
+if start < 0 or end < 0:
+    raise SystemExit("onDelegation block not found")
+new_ondelegation = '''async function onDelegation(d) {
+  nDeleg++; $("#ndl").textContent = nDeleg; lastDelegId = d.id;
+  const card = document.createElement("div"); card.className = "deleg";
+  card.innerHTML = `<div>🔀 委派 <b></b></div><div class="t">delegation_id ${d.id}</div><div class="r">后端处理中…</div>`;
+  card.querySelector("b").textContent = d.task || "（未带任务文本）"; $("#chat").appendChild(card); $("#chat").scrollTop = 1e9;
+  const setR = t => card.querySelector(".r").textContent = t;
+  if ($("#be").value === "manual") { pendingDeleg = {id: d.id, setR}; $("#manual").style.display = ""; $("#mtask").textContent = d.task || d.id; $("#mtext").focus(); setR("等你手动回答…"); return; }
+  if ($("#be").value === "chief") {
+    const url = chiefEndpoint(), token = chiefToken();
+    const task = d.task || (curUser && curUser.textContent) || "";
+    if (!url || !token) {
+      const msg = "chief 桥接还没有配置好，请先在左侧填写桥接地址和访问令牌。";
+      inject(d.id, msg, $("#via").value, setR);
+      setR("chief 未配置：请填写桥接地址和访问令牌");
+      return;
+    }
+    setR("chief 处理中…");
+    const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 56000);
+    try {
+      const resp = await fetch(url + "/api/delegate", {
+        method: "POST",
+        headers: {"Content-Type": "application/json", Authorization: "Bearer " + token},
+        body: JSON.stringify({task, transcript: recentTranscript(), session_id: window.sophonSessionId || ""}),
+        signal: ctrl.signal,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok || !data.reply) throw new Error((data && data.error) || ("HTTP " + resp.status));
+      inject(d.id, String(data.reply), $("#via").value, setR);
+    } catch (e) {
+      const detail = "chief 调用失败：" + (e && e.message ? e.message : e);
+      inject(d.id, "chief 后台暂时没有应答，请检查桥接连接后再试。", $("#via").value, setR);
+      setR(detail);
+    } finally { clearTimeout(timer); }
+    return;
+  }
+  let r = null;
+  try { r = await demoBackend(d.task || (curUser && curUser.textContent) || ""); } catch (e) { r = null; }
+  if (r === null) { pendingDeleg = {id: d.id, setR}; $("#manual").style.display = ""; $("#mtask").textContent = d.task || d.id; setR("演示后端答不了这个，请手动回答（或 10 秒后自动兜底）");
+    setTimeout(() => { if (pendingDeleg && pendingDeleg.id === d.id) inject(d.id, /[一-鿿]/.test(d.task || "") ? "这个后端暂时查不到，请委婉地告诉用户，换个问法试试。" : "The backend couldn't find this; tell the user politely and suggest rephrasing.", $("#via").value, setR); }, 10000); return; }
+  setTimeout(() => inject(d.id, r, $("#via").value, setR), Math.max(0, +$("#bdelay").value) * 1000);
+}
+'''
+h = h[:start] + new_ondelegation + h[end:]
+
+path.write_text(h, encoding="utf-8")
+print("patched chief live page")
+PY
+
+  write_status "running" "live" "0.28" "Starting Live gateway on port $LIVE_PORT (first run downloads the small ASR model)..."
+  echo "[live] Starting sophon_live gateway on port $LIVE_PORT..."
+  live_t0=$(date +%s)
+  (
+    cd "$REPO_DIR/live"
+    env BUILD=flash PORT="$API_PORT" LIVE_PORT="$LIVE_PORT" SOPHON_LIVE_ALLOW_ORIGINS="http://127.0.0.1:$LIVE_PORT,http://localhost:$LIVE_PORT" bash start_live.sh
+  ) >"$RUN_DIR/live-start.log" 2>&1 &
+  LIVE_START_PID=$!
+
+  while kill -0 "$LIVE_START_PID" 2>/dev/null; do
+    elapsed=$(( $(date +%s) - live_t0 ))
+    prog=$(awk -v e="$elapsed" 'BEGIN{p=0.30+(e/180.0)*0.58; if(p>0.88) p=0.88; printf "%.2f", p}')
+    mins=$(( elapsed / 60 ))
+    secs=$(( elapsed % 60 ))
+    write_status "running" "live" "$prog" "Loading Live ASR and starting gateway (${mins}m ${secs}s)..."
+    sleep 5
+  done
+
+  if ! wait "$LIVE_START_PID"; then
+    cat "$RUN_DIR/live-start.log" 2>/dev/null || true
+    tail -n 40 "$REPO_DIR/live/logs/live_${LIVE_PORT}.log" 2>/dev/null || true
+    fail "Sophon Live gateway failed to start (see logs/live_${LIVE_PORT}.log)."
+  fi
+  cat "$RUN_DIR/live-start.log" 2>/dev/null || true
+
+  live_ok=0
+  for _ in $(seq 1 20); do
+    if curl -fsS -m 2 "http://127.0.0.1:$LIVE_PORT/" 2>/dev/null | grep -q 'Sophon Live'; then
+      live_ok=1
+      break
+    fi
+    sleep 1
+  done
+  if [ "$live_ok" != "1" ]; then
+    tail -n 40 "$REPO_DIR/live/logs/live_${LIVE_PORT}.log" 2>/dev/null || true
+    fail "Live gateway did not serve the voice console on port $LIVE_PORT."
+  fi
+  LIVE_ACTIVE=1
+  live_elapsed=$(( $(date +%s) - live_t0 ))
+  echo "[live] Live gateway ready in ${live_elapsed}s on http://127.0.0.1:$LIVE_PORT"
+else
+  write_status "running" "live" "0.4" "Live mode disabled; starting a small information page on port $LIVE_PORT..."
+  echo "[live] enable_live=0; starting disabled-mode information page on port $LIVE_PORT"
+  LIVE_DISABLED_DIR="$RUN_DIR/live-disabled"
+  mkdir -p "$LIVE_DISABLED_DIR"
+  cat > "$LIVE_DISABLED_DIR/index.html" <<'HTML'
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sophon Live 已停用</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d1117;color:#e6edf3;font:16px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}.card{max-width:620px;padding:28px;border:1px solid #30363d;border-radius:14px;background:#161b22}h1{font-size:22px;margin:0 0 12px}code{background:#0d1117;padding:2px 6px;border-radius:5px}</style></head><body><main class="card"><h1>Sophon Live 已停用</h1><p>本次部署选择了 <code>enable_live = 0</code>，所以没有启动对接后台大脑的 Live 网关。</p><p>请改用端口 8443 的普通全双工语音网页，或重新部署并开启 Live 模式。</p></main></body></html>
+HTML
+  python3 -m http.server "$LIVE_PORT" --bind 127.0.0.1 --directory "$LIVE_DISABLED_DIR" >"$RUN_DIR/live-disabled.log" 2>&1 </dev/null &
+  LIVE_STUB_PID=$!
+  stub_ok=0
+  for _ in $(seq 1 15); do
+    if curl -fsS -m 2 "http://127.0.0.1:$LIVE_PORT/" 2>/dev/null | grep -q 'Sophon Live'; then
+      stub_ok=1
+      break
+    fi
+    kill -0 "$LIVE_STUB_PID" 2>/dev/null || break
+    sleep 1
+  done
+  [ "$stub_ok" = "1" ] || fail "Failed to start the disabled-mode Live information page on port $LIVE_PORT."
+fi
+
 # Stop startup heartbeat loop once ready so Colab Playground's idle-stop watchdog works
 # accurately based on real GPU utilization (>=5% while chatting, 0% when idle).
 stop_heartbeat_loop
 touch_heartbeat
 
-OUTPUTS_JSON=$(python3 - "$GPU_NAME" "$GPU_MEM_MIB" "$CACHE_MODE" "$SERVED_MODEL" "$LANGUAGE" "$WEB_PORT" "$API_PORT" <<'PY'
+OUTPUTS_JSON=$(python3 - "$GPU_NAME" "$GPU_MEM_MIB" "$CACHE_MODE" "$SERVED_MODEL" "$LANGUAGE" "$WEB_PORT" "$API_PORT" "$LIVE_PORT" "$LIVE_ACTIVE" <<'PY'
 import json, sys
-gpu, mem, mode, model, lang, wport, aport = sys.argv[1:8]
+gpu, mem, mode, model, lang, wport, aport, lport, live_active = sys.argv[1:10]
 print(json.dumps({
     "gpu": f"{gpu} ({mem} MiB)",
     "cache_source": mode,
@@ -420,11 +698,18 @@ print(json.dumps({
     "language": lang,
     "web_port": int(wport),
     "api_port": int(aport),
+    "live_enabled": live_active == "1",
+    "live_port": int(lport),
 }, ensure_ascii=False))
 PY
 )
 
-write_status "ready" "web" "1.0" "Sophon-Realtime is ready! Forward port $WEB_PORT and open http://127.0.0.1:$WEB_PORT" "$OUTPUTS_JSON"
+if [ "$LIVE_ACTIVE" = "1" ]; then
+  ready_message="Sophon-Realtime Live is ready! Forward port $LIVE_PORT and open http://127.0.0.1:$LIVE_PORT for the chief voice console."
+else
+  ready_message="Sophon-Realtime is ready (Live disabled). Forward port $WEB_PORT and open http://127.0.0.1:$WEB_PORT."
+fi
+write_status "ready" "live" "1.0" "$ready_message" "$OUTPUTS_JSON"
 echo "[ready] Waiting for requests (idle-stop watchdog active via GPU utilization)."
 
 # ---------- Foreground supervisor loop ----------
@@ -432,6 +717,16 @@ while true; do
   sleep 15
   if ! kill -0 "$WEB_PID" 2>/dev/null; then
     fail "Voice Web UI process exited unexpectedly."
+  fi
+  if [ "$LIVE_ACTIVE" = "1" ]; then
+    if ! curl -sf -m 5 "http://127.0.0.1:$LIVE_PORT/health" >/dev/null 2>&1; then
+      sleep 5
+      if ! curl -sf -m 5 "http://127.0.0.1:$LIVE_PORT/health" >/dev/null 2>&1; then
+        fail "Sophon Live gateway stopped responding on port $LIVE_PORT."
+      fi
+    fi
+  elif [ -n "${LIVE_STUB_PID:-}" ] && ! kill -0 "$LIVE_STUB_PID" 2>/dev/null; then
+    fail "Live disabled-mode information page exited unexpectedly."
   fi
   if ! curl -sf -m 5 "http://127.0.0.1:$API_PORT/health" >/dev/null 2>&1; then
     sleep 5
