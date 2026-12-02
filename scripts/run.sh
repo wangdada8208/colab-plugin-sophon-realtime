@@ -385,6 +385,11 @@ write_status "running" "backend" "0.05" "Starting Sophon-Realtime-4B-Flash on po
 echo "[backend] Launching Sophon backend on port $API_PORT..."
 
 backend_t0=$(date +%s)
+if [ -L "$FLASH_DIR/model" ] || [ -e "$FLASH_DIR/model" ]; then
+  rm -rf "$FLASH_DIR/model"
+fi
+ln -s "$WEIGHTS_DIR" "$FLASH_DIR/model"
+echo "[backend] Linked flash/model -> $WEIGHTS_DIR (upstream start.sh serves that path)."
 (
   cd "$FLASH_DIR"
   unset CONFIG
