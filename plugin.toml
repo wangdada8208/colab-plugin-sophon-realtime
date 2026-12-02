@@ -1,6 +1,6 @@
 api = 1
 id = "sophon-realtime"
-version = "0.3.3"
+version = "0.3.4"
 needs = ["hf_token"]
 
 [name]

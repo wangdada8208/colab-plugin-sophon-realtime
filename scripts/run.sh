@@ -483,7 +483,7 @@ if [ "$ENABLE_LIVE" != "0" ]; then
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>智子 × chief 语音幕僚控制台</title>
+<title>智子 × chief 语音幕僚台</title>
 <style>
 :root{
   --bg:#070b12;--bg2:#0c1320;--panel:rgba(15,23,38,.86);--panel2:rgba(20,31,50,.78);--line:rgba(126,155,190,.22);
