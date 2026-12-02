@@ -1,6 +1,6 @@
 api = 1
 id = "sophon-realtime"
-version = "0.3.0"
+version = "0.3.1"
 needs = ["hf_token"]
 
 [name]
@@ -8,8 +8,8 @@ en = "Sophon-Realtime Voice Chat"
 zh-CN = "智子 Sophon-Realtime 全双工语音"
 
 [description]
-en = "Run Sophon-Realtime-4B-Flash on a Colab L4 GPU with automatic Google Drive cache detection (when mounted), local port-forwarded voice chat UI, and a polished chief voice console with fast backend delegation, automatic missed-delegation fallback, ASR pre-download, and zero-VRAM CPU ASR recovery."
-zh-CN = "在 Colab L4 上一键部署 Sophon-Realtime-4B-Flash 全双工语音对话；自动复用 Google 云端硬盘缓存，本机端口转发免隧道，并提供高颜值 chief 语音幕僚控制台、智能漏委派兜底、ASR 预下载与零显存 CPU ASR 防崩回退。"
+en = "Run Sophon-Realtime-4B-Flash on a Colab L4 GPU with automatic Google Drive cache detection (when mounted), local port-forwarded voice chat UI, and a polished chief voice console with fast backend delegation, automatic missed-delegation fallback, stable single-stream downloads, ASR pre-download, and zero-VRAM CPU ASR recovery."
+zh-CN = "在 Colab L4 上一键部署 Sophon-Realtime-4B-Flash 全双工语音对话；自动复用 Google 云端硬盘缓存，本机端口转发免隧道，并提供高颜值 chief 语音幕僚控制台、智能漏委派兜底、稳定单流下载、ASR 预下载与零显存 CPU ASR 防崩回退。"
 
 [provision]
 accelerator = "L4"

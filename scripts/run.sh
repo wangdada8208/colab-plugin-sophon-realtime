@@ -268,12 +268,36 @@ PY
   "$FLASH_DIR/.venv/bin/python" -m pip install -q 'huggingface_hub[cli,hf_transfer]' aiohttp >"$RUN_DIR/pip-extra.log" 2>&1 \
     || fail "Failed to install huggingface_hub/aiohttp."
 
-  write_status "running" "restore" "0.55" "Downloading Sophon-Realtime-4B-Flash weights (~12 GB)..."
-  if ! env HF_HUB_ENABLE_HF_TRANSFER=1 "$FLASH_DIR/.venv/bin/hf" download "$MODEL_REPO" --local-dir "$WEIGHTS_DIR" >"$RUN_DIR/download.log" 2>&1; then
-    "$FLASH_DIR/.venv/bin/hf" download "$MODEL_REPO" --local-dir "$WEIGHTS_DIR" >>"$RUN_DIR/download.log" 2>&1 \
+  write_status "running" "restore" "0.55" "Downloading Sophon-Realtime-4B-Flash weights (~12 GB, stable single-stream mode)..."
+  cat > "$RUN_DIR/download_weights.py" <<'PYDOWN'
+import sys
+from huggingface_hub import snapshot_download
+snapshot_download(
+    repo_id=sys.argv[1],
+    local_dir=sys.argv[2],
+    max_workers=1,
+)
+print("weights snapshot download complete", flush=True)
+PYDOWN
+  "$FLASH_DIR/.venv/bin/python" "$RUN_DIR/download_weights.py" "$MODEL_REPO" "$WEIGHTS_DIR" >"$RUN_DIR/download.log" 2>&1 &
+  DOWNLOAD_PID=$!
+  download_t0=$(date +%s)
+  while kill -0 "$DOWNLOAD_PID" 2>/dev/null; do
+    mib=$(du -sm "$WEIGHTS_DIR" 2>/dev/null | awk '{print $1}')
+    mib=${mib:-0}
+    elapsed=$(( $(date +%s) - download_t0 ))
+    prog=$(awk -v m="$mib" 'BEGIN{p=0.55+(m/12000.0)*0.28; if(p>0.83) p=0.83; printf "%.2f", p}')
+    mem=$(free -m 2>/dev/null | awk '/^Mem:/ {print $3 "/" $2 "MiB"}')
+    write_status "running" "restore" "$prog" "Downloading weights steadily: ${mib} MiB / ~12000 MiB, RAM ${mem:-unknown}, ${elapsed}s"
+    sleep 10
+  done
+  if ! wait "$DOWNLOAD_PID"; then
+    echo "[restore] stable download failed; retrying once with the standard CLI downloader..."
+    HF_HUB_DOWNLOAD_TIMEOUT=30 "$FLASH_DIR/.venv/bin/hf" download "$MODEL_REPO" --local-dir "$WEIGHTS_DIR" --max-workers 1 >>"$RUN_DIR/download.log" 2>&1 \
       || fail "Failed to download $MODEL_REPO weights (see download.log)."
   fi
   weights_ready || fail "Downloaded weights are incomplete."
+  echo "[restore] Weight download finished in $(( $(date +%s) - download_t0 ))s without hf_transfer"
 
   if [ -n "$CACHE_DIR" ]; then
     write_status "running" "restore" "0.85" "Saving fast cache back to Google Drive..."
@@ -907,11 +931,11 @@ path.write_text(s, encoding="utf-8")
 print("gateway patches applied")
 SOPHON_PATCH_GATEWAY_PY
 
-  write_status "running" "live" "0.22" "Pre-downloading Qwen3 ASR 0.6B with hf_transfer..."
+  write_status "running" "live" "0.22" "Pre-downloading Qwen3 ASR 0.6B (stable mode)..."
   echo "[live] Pre-downloading Qwen/Qwen3-ASR-0.6B-hf into the Hugging Face cache..."
-  if ! env HF_HUB_ENABLE_HF_TRANSFER=1 "$FLASH_DIR/.venv/bin/hf" download "Qwen/Qwen3-ASR-0.6B-hf" >"$RUN_DIR/asr-download.log" 2>&1; then
-    echo "[live] hf_transfer download did not finish; retrying once with the standard downloader..."
-    "$FLASH_DIR/.venv/bin/hf" download "Qwen/Qwen3-ASR-0.6B-hf" >>"$RUN_DIR/asr-download.log" 2>&1 \
+  if ! HF_HUB_DOWNLOAD_TIMEOUT=30 "$FLASH_DIR/.venv/bin/hf" download "Qwen/Qwen3-ASR-0.6B-hf" --max-workers 1 >"$RUN_DIR/asr-download.log" 2>&1; then
+    echo "[live] standard ASR download did not finish; retrying once..."
+    HF_HUB_DOWNLOAD_TIMEOUT=30 "$FLASH_DIR/.venv/bin/hf" download "Qwen/Qwen3-ASR-0.6B-hf" --max-workers 1 >>"$RUN_DIR/asr-download.log" 2>&1 \
       || fail "Failed to pre-download Qwen/Qwen3-ASR-0.6B-hf (see asr-download.log)."
   fi
 
