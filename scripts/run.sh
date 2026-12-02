@@ -871,6 +871,17 @@ s = s.replace("__CHIEF_BRIDGE_URL_JSON__", json.dumps(url, ensure_ascii=False), 
 path.write_text(s, encoding="utf-8")
 PY
 
+  python3 - "$REPO_DIR/live/start_live.sh" <<'PYCPUPATCH'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+s = path.read_text(encoding="utf-8")
+old = "GPU=${GPU:-0}"
+if old in s:
+    path.write_text(s.replace(old, "GPU=${GPU-0}", 1), encoding="utf-8")
+    print("start_live empty-GPU fallback patch applied")
+PYCPUPATCH
+
   echo "[live] Patching sophon_live gateway: CPU-ASR fallback + unbound commentary speech..."
   python3 - "$REPO_DIR/live/sophon_live/gateway.py" <<'SOPHON_PATCH_GATEWAY_PY'
 #!/usr/bin/env python3
